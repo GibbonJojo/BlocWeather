@@ -186,6 +186,20 @@ Once the backend is running, API documentation will be available at:
 
 See [C:\Users\Jojo\.claude\plans\nested-frolicking-blanket.md](C:\Users\Jojo\.claude\plans\nested-frolicking-blanket.md) for detailed deployment instructions.
 
+### Scheduled condition comparisons
+
+ClimbCompare runs as a separate Python cron job; it does not change the Rust backend or its PostgreSQL database. Its SQLite database, generated report, backups, and logs are stored under the repository's `compare_data/` directory. The scheduled collector currently excludes 8a.nu.
+
+On the server, as the `blocweather` user:
+
+```bash
+bash /opt/blocweather/deploy/setup-climbcompare.sh
+cp /opt/blocweather/deploy/climbcompare.env.example ~/.config/climbcompare.env
+chmod 600 ~/.config/climbcompare.env
+```
+
+The first setup requires `python3-venv` and `cron` (`sudo apt install python3-venv cron && sudo systemctl enable --now cron` on an existing server). Subsequent runs of `deploy.sh` install or update only BlocWeather's marked cron block, preserving unrelated crontab entries. If you already installed the old standalone ClimbCompare cron entries, remove them to avoid duplicate collection. Set `CONDICASTER_API_KEY` in the config file if CondiCaster collection is enabled. The report is written to `/opt/blocweather/compare_data/report.html`; the database is `/opt/blocweather/compare_data/climbcompare.sqlite`.
+
 ## 🤝 Contributing
 
 This is a personal project, but feedback and suggestions are welcome!

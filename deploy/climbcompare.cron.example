@@ -1,0 +1,9 @@
+# Managed by install-climbcompare-cron.sh. Times use the server's local timezone.
+# These jobs do not collect 8a.nu.
+# BEGIN BLOCWEATHER CLIMBCOMPARE
+0 6,18 * * * /opt/blocweather/deploy/run-climbcompare.sh collect
+5 6,18 * * * /opt/blocweather/deploy/run-climbcompare.sh report
+0 1 * * * /opt/blocweather/deploy/run-climbcompare.sh condicaster
+5 1 * * * /opt/blocweather/deploy/run-climbcompare.sh report
+45 3 * * * /opt/blocweather/deploy/run-climbcompare.sh backup
+# END BLOCWEATHER CLIMBCOMPARE

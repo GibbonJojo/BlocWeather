@@ -1,6 +1,9 @@
 # Rust
 backend/target/
 
+# ClimbCompare runtime data
+/compare_data/
+
 # SvelteKit
 frontend/.svelte-kit/
 frontend/build/

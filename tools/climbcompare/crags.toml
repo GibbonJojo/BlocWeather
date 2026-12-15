@@ -1,0 +1,359 @@
+# Crag registry. The table key is our own slug.
+#
+# group:       europe | nrw_rlp | us  (US-centric services are only compared for "us")
+# blocweather: country/subregion/spot-slug as used in https://blocweather.com/api/v1/data/<path>
+# beta_rocks:  beta.rocks crag id (several Fontainebleau spots share the parent crag)
+# condicaster: CondiCaster crag_id, the number at the end of its page URL (condicaster.wtf/<name>-<id>)
+# highset:     HIGHSET area slug (manual capture only, scraping is not permitted)
+# climbingweather: ClimbingWeather area id (US crags only; from its public sitemap)
+# climbit:     optional Climbit area id; if missing, `climbcompare climbit-resolve` uses the nearest
+#              area to lat/lon (US crags only)
+# tz:          IANA timezone, used to pick the crag-local date for CondiCaster requests
+# eight_a:     8a.nu crag path <type>/<country>/<crag>; used for .../crags/<path>/conditions and, unless
+#              eight_a_ascents is set, for .../crags/<path>/ascents. The type "bouldering" is assumed.
+#              Crags sharing a path (Fontainebleau) share one request; ascents are stored once.
+# eight_a_ascents: for places 8a models as an area: areas/<country>/<area>, used for .../ascents. Their
+#              eight_a is then just one crag inside the area, a stand-in for the conditions.
+#              (Needs Vertical-Life's permission and credentials.)
+
+# ---------------------------------------------------------------- Europe
+
+[crags.fontainebleau-avon]
+name = "Fontainebleau - Avon"
+group = "europe"
+country = "FR"
+rock = "sandstone"
+lat = 48.3928
+lon = 2.7208
+tz = "Europe/Paris"
+blocweather = "france/le-de-france/fontainebleau-avon"
+condicaster = 1000053607
+beta_rocks = "fontainebleau-parent"
+eight_a = "bouldering/france/fontainebleau"
+
+[crags.fontainebleau-bas-cuvier]
+name = "Fontainebleau - Bas Cuvier"
+group = "europe"
+country = "FR"
+rock = "sandstone"
+lat = 48.4468
+lon = 2.6382
+tz = "Europe/Paris"
+blocweather = "france/le-de-france/fontainebleau-bas-cuvier"
+condicaster = 1000038762
+beta_rocks = "fontainebleau-parent"
+eight_a = "bouldering/france/fontainebleau"
+
+[crags.fontainebleau-elephant]
+name = "Fontainebleau - L'Elephant"
+group = "europe"
+country = "FR"
+rock = "sandstone"
+lat = 48.2937
+lon = 2.5946
+tz = "Europe/Paris"
+blocweather = "france/le-de-france/fontainebleau-l-l-phant"
+condicaster = 1000046323
+beta_rocks = "fontainebleau-parent"
+eight_a = "bouldering/france/fontainebleau"
+
+[crags.fontainebleau-trois-pignons]
+name = "Fontainebleau - Trois Pignons"
+group = "europe"
+country = "FR"
+rock = "sandstone"
+lat = 48.3774
+lon = 2.5234
+tz = "Europe/Paris"
+# BlocWeather slug still carries the "pignoins" typo.
+blocweather = "france/le-de-france/fontainebleau-trois-pignoins"
+condicaster = 1000032026
+beta_rocks = "fontainebleau-parent"
+eight_a = "bouldering/france/fontainebleau"
+
+[crags.magic-wood]
+name = "Magic Wood"
+group = "europe"
+country = "CH"
+rock = "granite"
+lat = 46.5668
+lon = 9.4374
+tz = "Europe/Zurich"
+blocweather = "switzerland/graub-nden/magic-wood"
+beta_rocks = "osm_way_211937237"
+condicaster = 1000044430
+eight_a = "bouldering/switzerland/magic-wood"
+
+[crags.brione]
+name = "Brione"
+group = "europe"
+country = "CH"
+rock = "gneiss"
+lat = 46.2881
+lon = 8.7962
+tz = "Europe/Zurich"
+blocweather = "switzerland/ticino/brione"
+condicaster = 1000063622
+beta_rocks = "07da57d3-07be-4aec-a723-ba5175a796bb"
+eight_a = "bouldering/switzerland/brione"
+
+[crags.chironico]
+name = "Chironico"
+group = "europe"
+country = "CH"
+rock = "granite"
+lat = 46.428
+lon = 8.865
+tz = "Europe/Zurich"
+blocweather = "switzerland/ticino/chironico"
+condicaster = 1000034324
+beta_rocks = "chironico-parent"
+eight_a = "bouldering/switzerland/chironico"
+
+[crags.gotthardpass]
+name = "Gotthardpass"
+group = "europe"
+country = "CH"
+rock = "granite"
+lat = 46.5594
+lon = 8.56
+tz = "Europe/Zurich"
+blocweather = "switzerland/ticino/gotthardpass"
+condicaster = 1000059372
+highset = "gottardo"
+eight_a = "bouldering/switzerland/gottardo"
+
+[crags.murgtal]
+name = "Murgtal"
+group = "europe"
+country = "CH"
+rock = "conglomerate"
+lat = 47.089
+lon = 9.2034
+tz = "Europe/Zurich"
+blocweather = "switzerland/st-gallen/murgtal"
+condicaster = 1000027576
+eight_a = "bouldering/switzerland/murgtal"
+
+[crags.frankenjura]
+name = "Frankenjura"
+group = "europe"
+country = "DE"
+rock = "limestone"
+lat = 49.8334
+lon = 11.2183
+tz = "Europe/Berlin"
+blocweather = "germany/bayern/frankenjura"
+condicaster = 1000056996
+beta_rocks = "osm_relation_17696060"
+highset = "frankenjura"
+
+# ------------------------------------------------------------- NRW / RLP
+
+[crags.avalonia]
+name = "Avalonia"
+group = "nrw_rlp"
+country = "DE"
+rock = "gritstone"
+lat = 51.4029
+lon = 7.4069
+tz = "Europe/Berlin"
+blocweather = "germany/nordrhein-westfalen/avalonia"
+condicaster = 1000028819
+eight_a = "bouldering/germany/avalonia"
+
+[crags.nideggen]
+name = "Nideggen"
+group = "nrw_rlp"
+country = "DE"
+rock = "sandstone"
+lat = 50.6985
+lon = 6.4695
+tz = "Europe/Berlin"
+blocweather = "germany/nordrhein-westfalen/nideggen"
+condicaster = 1000052491
+eight_a = "bouldering/germany/nideggen"
+
+[crags.ferschweiler]
+name = "Ferschweiler"
+group = "nrw_rlp"
+country = "DE"
+rock = "sandstone"
+lat = 49.8531
+lon = 6.3965
+tz = "Europe/Berlin"
+blocweather = "germany/rheinland-pfalz/ferschweiler"
+condicaster = 1000063847
+eight_a = "bouldering/germany/ferschweiler"
+
+[crags.nahetal]
+name = "Nahetal"
+group = "nrw_rlp"
+country = "DE"
+rock = "sandstone"
+lat = 49.7926
+lon = 7.7017
+tz = "Europe/Berlin"
+blocweather = "germany/rheinland-pfalz/nahetal"
+condicaster = 1000042804
+eight_a = "bouldering/germany/nahetal"
+
+[crags.glees]
+name = "Glees"
+group = "nrw_rlp"
+country = "DE"
+rock = "basalt"
+lat = 50.441
+lon = 7.2614
+tz = "Europe/Berlin"
+blocweather = "germany/rheinland-pfalz/glees"
+condicaster = 1000064133
+eight_a = "bouldering/germany/glees"
+
+[crags.kottenheim]
+name = "Kottenheim"
+group = "nrw_rlp"
+country = "DE"
+rock = "basalt"
+lat = 50.3569
+lon = 7.2379
+tz = "Europe/Berlin"
+blocweather = "germany/rheinland-pfalz/kottenheim"
+condicaster = 1000047626
+eight_a = "bouldering/germany/kottenheim"
+
+[crags.hohenfels]
+name = "Hohenfels"
+group = "nrw_rlp"
+country = "DE"
+rock = "basalt"
+lat = 50.2541
+lon = 6.7323
+tz = "Europe/Berlin"
+blocweather = "germany/rheinland-pfalz/hohenfels"
+condicaster = 1000064127
+eight_a = "bouldering/germany/hohenfels"
+
+[crags.meirother-kopf]
+name = "Meirother Kopf"
+group = "nrw_rlp"
+country = "DE"
+rock = "basalt"
+lat = 50.4245
+lon = 7.1883
+tz = "Europe/Berlin"
+blocweather = "germany/rheinland-pfalz/meirother-kopf"
+condicaster = 1000064150
+eight_a = "bouldering/germany/meirother-kopf"
+
+# -------------------------------------------------------------------- US
+
+[crags.joes-valley]
+name = "Joe's Valley"
+group = "us"
+country = "US"
+rock = "sandstone"
+lat = 39.2762
+lon = -111.1807
+tz = "America/Denver"
+blocweather = "usa/utah/joe-s-valley"
+condicaster = 1000030801
+beta_rocks = "aceda16a-8ce3-499d-a24b-e5459ea5621e"
+highset = "joe-s-valley"
+climbingweather = 631
+eight_a = "bouldering/united-states/right-fork"  # conditions stand-in
+eight_a_ascents = "areas/united-states/joe-s-valley-ut"
+
+[crags.moes-valley]
+name = "Moe's Valley"
+group = "us"
+country = "US"
+rock = "sandstone"
+lat = 37.1142
+lon = -113.6601
+tz = "America/Denver"
+blocweather = "usa/utah/moe-s-valley"
+condicaster = 1000032438
+beta_rocks = "a9cc503b-b4cc-4dce-927a-41efe3e57976"
+highset = "moe-s-valley"
+climbingweather = 1091
+climbit = "6368a50be80bff5a995b0449"  # Saint George > Moe's Valley
+eight_a = "bouldering/united-states/moes-valley"
+
+[crags.bishop]
+name = "Bishop"
+group = "us"
+country = "US"
+rock = "granite"
+lat = 37.3317
+lon = -118.5768
+tz = "America/Los_Angeles"
+blocweather = "usa/california/bishop"
+condicaster = 1000062752
+beta_rocks = "f05b5cec-d893-42ac-acff-d747c30ff813"
+highset = "bishop-area"
+climbingweather = 681  # Buttermilks
+eight_a = "bouldering/united-states/buttermilks"  # conditions stand-in
+eight_a_ascents = "areas/united-states/bishop-ca"
+
+[crags.red-rock]
+name = "Red Rock"
+group = "us"
+country = "US"
+rock = "sandstone"
+lat = 36.1022
+lon = -115.4497
+tz = "America/Los_Angeles"
+blocweather = "usa/nevada/red-rock"
+condicaster = 1000027914
+highset = "red-rock-bouldering"
+climbingweather = 560
+climbit = "6368a185e80bff5a9954f342"  # Red Rocks > * Red Rock Bouldering
+eight_a = "bouldering/united-states/kraft-boulders"  # conditions stand-in
+eight_a_ascents = "areas/united-states/red-rock-nv"
+
+[crags.rocktown]
+name = "Rocktown"
+group = "us"
+country = "US"
+rock = "sandstone"
+lat = 34.654
+lon = -85.3904
+tz = "America/New_York"
+blocweather = "usa/georgia/rocktown"
+condicaster = 1000057020
+beta_rocks = "osm_node_2223141647"
+highset = "rocktown"
+climbingweather = 785
+eight_a = "bouldering/united-states/rocktown"
+
+[crags.horse-pens-40]
+name = "Horse Pens 40"
+group = "us"
+country = "US"
+rock = "sandstone"
+lat = 33.9227
+lon = -86.303
+tz = "America/Chicago"
+blocweather = "usa/alabama/horse-pens-40"
+condicaster = 1000031694
+beta_rocks = "osm_way_1421057606"
+highset = "horse-pens-40"
+climbingweather = 690
+climbit = "63689d10e80bff5a994f1606"  # Alabama > Horse Pens 40
+eight_a = "bouldering/united-states/horse-pens-40"
+
+[crags.stone-fort]
+name = "Stone Fort"
+group = "us"
+country = "US"
+rock = "sandstone"
+lat = 35.2496
+lon = -85.2199
+tz = "America/New_York"
+blocweather = "usa/tennessee/stone-fort"
+condicaster = 1000044768
+beta_rocks = "osm_way_146630029"
+highset = "stone-fort-bouldering"
+climbingweather = 828
+eight_a = "bouldering/united-states/little-rock-city"

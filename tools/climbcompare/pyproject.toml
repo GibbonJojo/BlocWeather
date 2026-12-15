@@ -1,0 +1,20 @@
+[project]
+name = "climbcompare"
+version = "0.1.0"
+description = "Collect and compare climbing/bouldering condition forecasts from several services."
+requires-python = ">=3.11"
+dependencies = []
+
+[project.optional-dependencies]
+viz = ["plotly>=6"]
+browser = ["selenium>=4.20"]
+
+[project.scripts]
+climbcompare = "climbcompare.cli:main"
+
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[tool.setuptools]
+packages = ["climbcompare", "climbcompare.collectors"]

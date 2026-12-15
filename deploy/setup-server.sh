@@ -6,7 +6,8 @@ set -e
 
 echo "=== [1/5] System update ==="
 apt-get update && apt-get upgrade -y
-apt-get install -y git curl nginx build-essential pkg-config libssl-dev
+apt-get install -y git curl nginx cron build-essential pkg-config libssl-dev python3-venv
+systemctl enable --now cron
 
 echo "=== [2/5] PostgreSQL 16 + PostGIS ==="
 apt-get install -y postgresql-16 postgresql-16-postgis-3
@@ -35,4 +36,5 @@ echo "  1. As blocweather:  git clone <your-repo> /opt/blocweather"
 echo "  2. Copy and fill:   cp /opt/blocweather/deploy/config.sh.example /opt/blocweather/deploy/config.sh"
 echo "  3. Setup database:  bash /opt/blocweather/deploy/db-start.sh"
 echo "  4. Install services: bash /opt/blocweather/deploy/install-services.sh"
-echo "  5. First deploy:    su - blocweather -c 'bash /opt/blocweather/deploy/deploy.sh'"
+echo "  5. Setup comparisons: su - blocweather -c 'bash /opt/blocweather/deploy/setup-climbcompare.sh'"
+echo "  6. First deploy:     su - blocweather -c 'bash /opt/blocweather/deploy/deploy.sh'"
