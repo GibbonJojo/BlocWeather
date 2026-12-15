@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Cron wrapper: run-climbcompare.sh <collect|condicaster|report|backup|status>
 set -u
+export PYTHONUNBUFFERED=1
 
 job="${1:-}"
 repo="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -46,6 +47,9 @@ case "$job" in
 esac
 
 log="$log_dir/$job-$(date -u +%Y-%m).log"
+if [[ -t 1 ]]; then
+    echo "ClimbCompare output is also being saved to $log"
+fi
 
 run() {
     echo "== $(date -u +%FT%TZ) $job start"
@@ -74,11 +78,23 @@ run() {
 }
 
 (
-    flock -n 9 || {
-        echo "== $(date -u +%FT%TZ) $job skipped, previous run still active" >> "$log"
+    if ! flock -n 9; then
+        message="== $(date -u +%FT%TZ) $job skipped, previous run still active"
+        if [[ -t 1 ]]; then
+            printf '%s\n' "$message" | tee -a "$log"
+        else
+            printf '%s\n' "$message" >> "$log"
+        fi
         exit 0
-    }
-    run >> "$log" 2>&1
+    fi
+    if [[ -t 1 ]]; then
+        run 2>&1 | tee -a "$log"
+        code=${PIPESTATUS[0]}
+    else
+        run >> "$log" 2>&1
+        code=$?
+    fi
+    exit "$code"
 ) 9>"$log_dir/$job.lock"
 code=$?
 
