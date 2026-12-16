@@ -112,6 +112,7 @@ async fn main() {
         .route("/reports/:report_id", delete(admin::delete_report_handler))
         .route("/health", get(admin::admin_health_handler))
         .route("/exports/locations.json", get(admin::export_locations_handler))
+        .route("/exports/database", get(admin::export_database_handler))
         .route("/report-viewers", get(admin::list_report_viewers_handler).post(admin::create_report_viewer_handler))
         .route("/report-viewers/:viewer_id", delete(admin::delete_report_viewer_handler))
         .route("/spots/:spot_id/weather.csv", get(admin::export_spot_weather_handler))

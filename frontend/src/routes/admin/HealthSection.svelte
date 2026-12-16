@@ -8,6 +8,35 @@
 	let health: AdminHealth | null = null;
 	let loading = true;
 	let error = '';
+	let searchTerm = '';
+	let showUnhealthyOnly = false;
+
+	$: healthComponents = health
+		? [
+			health.climbcompare_fetch,
+			...health.crags.flatMap(crag => [crag.weather_fetch, crag.wetness_calculation])
+		]
+		: [];
+	$: summary = healthComponents.reduce(
+		(counts, component) => {
+			counts[component.status] += 1;
+			return counts;
+		},
+		{ green: 0, yellow: 0, red: 0, unknown: 0 }
+	);
+	$: filteredCrags = (health?.crags ?? []).filter(crag => {
+		const hasUnhealthyRuns = [crag.weather_fetch, crag.wetness_calculation]
+			.some(component => component.status === 'yellow' || component.status === 'red');
+		return (!showUnhealthyOnly || hasUnhealthyRuns)
+			&& crag.spot_name.toLowerCase().includes(searchTerm.trim().toLowerCase());
+	});
+
+	const SUMMARY_CARDS: Array<{ status: ComponentHealth['status']; label: string }> = [
+		{ status: 'green', label: 'Healthy' },
+		{ status: 'yellow', label: 'Warnings' },
+		{ status: 'red', label: 'Failing' },
+		{ status: 'unknown', label: 'No history' },
+	];
 
 	onMount(loadHealth);
 
@@ -74,6 +103,16 @@
 	{:else if loading}
 		<p class="text-sm text-gray-400">Loading health history…</p>
 	{:else if health}
+		<div class="grid grid-cols-2 gap-3 md:grid-cols-4" aria-label="Pipeline health summary">
+			{#each SUMMARY_CARDS as card}
+				<article class="rounded-lg border border-gray-200 bg-white p-4">
+					<p class="text-sm text-gray-500">{card.label}</p>
+					<p class="mt-1 text-2xl font-semibold text-gray-900">{summary[card.status]}</p>
+					<p class="text-xs text-gray-400">pipeline components</p>
+				</article>
+			{/each}
+		</div>
+
 		<article class="rounded-lg border border-gray-200 bg-white p-4">
 			<div class="flex flex-wrap items-center justify-between gap-2">
 				<div>
@@ -98,6 +137,20 @@
 		</article>
 
 		<div class="overflow-x-auto rounded-lg border border-gray-200 bg-white">
+			<div class="flex flex-wrap items-center justify-between gap-3 border-b border-gray-100 p-3">
+				<input
+					bind:value={searchTerm}
+					type="search"
+					placeholder="Search crags"
+					aria-label="Search crags"
+					class="w-full max-w-xs rounded-lg border border-gray-300 px-3 py-1.5 text-sm"
+				/>
+				<label class="flex items-center gap-2 text-sm text-gray-600">
+					<input bind:checked={showUnhealthyOnly} type="checkbox" class="rounded border-gray-300" />
+					Only show crags with warnings or failures
+				</label>
+				<span class="text-xs text-gray-500">{filteredCrags.length} of {health.crags.length} crags</span>
+			</div>
 			<table class="w-full text-sm text-left">
 				<thead class="bg-gray-50 text-xs text-gray-500">
 					<tr>
@@ -107,7 +160,7 @@
 					</tr>
 				</thead>
 				<tbody>
-					{#each health.crags as crag (crag.spot_id)}
+					{#each filteredCrags as crag (crag.spot_id)}
 						<tr class="border-t border-gray-100 align-top">
 							<td class="px-4 py-3 font-medium text-gray-900">{crag.spot_name}</td>
 							{#each [crag.weather_fetch, crag.wetness_calculation] as component}
@@ -131,6 +184,12 @@
 									</div>
 								</td>
 							{/each}
+						</tr>
+					{:else}
+						<tr>
+							<td colspan="3" class="px-4 py-6 text-center text-sm text-gray-500">
+								No crags match these filters.
+							</td>
 						</tr>
 					{/each}
 				</tbody>

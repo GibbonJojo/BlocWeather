@@ -10,7 +10,7 @@ apt-get install -y git curl nginx cron build-essential pkg-config libssl-dev pyt
 systemctl enable --now cron
 
 echo "=== [2/5] PostgreSQL 16 + PostGIS ==="
-apt-get install -y postgresql-16 postgresql-16-postgis-3
+apt-get install -y postgresql-16 postgresql-client-16 postgresql-16-postgis-3
 systemctl enable postgresql
 systemctl start postgresql
 

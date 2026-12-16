@@ -7,6 +7,7 @@
 
 	let token = '';
 	let username = '';
+	let adminSession = false;
 	let loginUser = '';
 	let loginPass = '';
 	let loginError = '';
@@ -20,8 +21,15 @@
 	let climbCompareError = '';
 
 	onMount(() => {
-		token = localStorage.getItem('report_viewer_token') ?? '';
-		username = localStorage.getItem('report_viewer_username') ?? '';
+		const adminToken = localStorage.getItem('admin_token');
+		if (adminToken) {
+			token = adminToken;
+			username = localStorage.getItem('admin_username') ?? 'Admin';
+			adminSession = true;
+		} else {
+			token = localStorage.getItem('report_viewer_token') ?? '';
+			username = localStorage.getItem('report_viewer_username') ?? '';
+		}
 		if (token) void loadReports();
 	});
 
@@ -36,6 +44,7 @@
 			const result = await api.insightsLogin(loginUser, loginPass);
 			token = result.token;
 			username = result.username;
+			adminSession = false;
 			localStorage.setItem('report_viewer_token', token);
 			localStorage.setItem('report_viewer_username', username);
 			loginPass = '';
@@ -52,6 +61,7 @@
 	function logout() {
 		token = '';
 		username = '';
+		adminSession = false;
 		reports = [];
 		climbCompareHtml = '';
 		localStorage.removeItem('report_viewer_token');
@@ -164,9 +174,15 @@
 		<div class="flex items-center justify-between gap-4">
 			<div>
 				<h1 class="text-2xl font-bold text-gray-900">Insights</h1>
-				<p class="text-sm text-gray-500">Signed in as {username} · read-only access</p>
+				<p class="text-sm text-gray-500">
+					Signed in as {username} · {adminSession ? 'admin access' : 'read-only access'}
+				</p>
 			</div>
-			<button on:click={logout} class="text-sm text-red-600 hover:underline">Log out</button>
+			{#if adminSession}
+				<a href="/admin" class="text-sm text-blue-600 hover:underline">Admin panel</a>
+			{:else}
+				<button on:click={logout} class="text-sm text-red-600 hover:underline">Log out</button>
+			{/if}
 		</div>
 
 		<nav class="flex gap-2 border-b border-gray-200">

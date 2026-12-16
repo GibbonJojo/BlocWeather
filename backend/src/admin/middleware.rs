@@ -62,21 +62,23 @@ pub async fn report_viewer_auth_middleware(
         StatusCode::UNAUTHORIZED
     })?;
 
-    require_role(&claims, Role::ReportViewer)?;
+    require_insights_role(&claims)?;
 
-    let user_id = Uuid::parse_str(&claims.sub).map_err(|_| StatusCode::UNAUTHORIZED)?;
-    let user_exists = sqlx::query_scalar::<_, bool>(
-        "SELECT EXISTS(SELECT 1 FROM report_viewer_users WHERE id = $1)",
-    )
-    .bind(user_id)
-    .fetch_one(&state.db)
-    .await
-    .map_err(|e| {
-        tracing::error!("Database error validating report viewer: {:?}", e);
-        StatusCode::INTERNAL_SERVER_ERROR
-    })?;
-    if !user_exists {
-        return Err(StatusCode::UNAUTHORIZED);
+    if claims.role == Role::ReportViewer {
+        let user_id = Uuid::parse_str(&claims.sub).map_err(|_| StatusCode::UNAUTHORIZED)?;
+        let user_exists = sqlx::query_scalar::<_, bool>(
+            "SELECT EXISTS(SELECT 1 FROM report_viewer_users WHERE id = $1)",
+        )
+        .bind(user_id)
+        .fetch_one(&state.db)
+        .await
+        .map_err(|e| {
+            tracing::error!("Database error validating report viewer: {:?}", e);
+            StatusCode::INTERNAL_SERVER_ERROR
+        })?;
+        if !user_exists {
+            return Err(StatusCode::UNAUTHORIZED);
+        }
     }
 
     req.extensions_mut().insert(claims);
@@ -93,6 +95,12 @@ fn require_role(claims: &Claims, required: Role) -> Result<(), StatusCode> {
         Ok(())
     } else {
         Err(StatusCode::FORBIDDEN)
+    }
+}
+
+fn require_insights_role(claims: &Claims) -> Result<(), StatusCode> {
+    match claims.role {
+        Role::Admin | Role::ReportViewer => Ok(()),
     }
 }
 
@@ -129,10 +137,12 @@ mod tests {
     }
 
     #[test]
-    fn admin_role_is_rejected_by_report_viewer_guard() {
-        assert_eq!(
-            require_role(&claims(Role::Admin), Role::ReportViewer),
-            Err(StatusCode::FORBIDDEN)
-        );
+    fn admin_role_is_allowed_for_insights() {
+        assert_eq!(require_insights_role(&claims(Role::Admin)), Ok(()));
+    }
+
+    #[test]
+    fn report_viewer_role_is_allowed_for_insights() {
+        assert_eq!(require_insights_role(&claims(Role::ReportViewer)), Ok(()));
     }
 }

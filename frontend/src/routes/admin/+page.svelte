@@ -20,6 +20,8 @@
 	let loginPass = '';
 	let loginError = '';
 	let loggingIn = false;
+	let downloadingBackup = false;
+	let backupError = '';
 
 	onMount(() => {
 		token    = localStorage.getItem('admin_token') ?? '';
@@ -47,6 +49,18 @@
 		token = ''; username = '';
 		localStorage.removeItem('admin_token');
 		localStorage.removeItem('admin_username');
+	}
+
+	async function downloadDatabase() {
+		downloadingBackup = true;
+		backupError = '';
+		try {
+			await api.adminDownloadDatabase(token);
+		} catch {
+			backupError = 'Could not download the database backup.';
+		} finally {
+			downloadingBackup = false;
+		}
 	}
 
 	const TABS: { id: Tab; label: string }[] = [
@@ -100,11 +114,19 @@
 	<div class="space-y-6">
 		<div class="flex items-center justify-between">
 			<h1 class="text-2xl font-bold text-gray-900">Admin</h1>
-			<div class="flex items-center gap-3 text-sm text-gray-500">
+			<div class="flex flex-wrap items-center justify-end gap-3 text-sm text-gray-500">
 				<span>{username}</span>
+				<button
+					on:click={downloadDatabase}
+					disabled={downloadingBackup}
+					class="rounded-lg border border-gray-300 px-3 py-1.5 text-sm text-gray-700 hover:bg-gray-50 disabled:opacity-50"
+				>
+					{downloadingBackup ? 'Preparing backup…' : 'Download database backup'}
+				</button>
 				<button on:click={logout} class="text-red-500 hover:underline cursor-pointer">Log out</button>
 			</div>
 		</div>
+		{#if backupError}<p class="text-sm text-red-600" role="alert">{backupError}</p>{/if}
 
 		<!-- Tabs -->
 		<div class="border-b border-gray-200">

@@ -222,19 +222,20 @@ The first setup requires `python3-venv` and `cron` (`sudo apt install python3-ve
 
 ### Protected insights
 
-The `/insights` section provides read-only access to user condition reports (including CSV export) and the latest interactive ClimbCompare analysis. Its credentials are separate from admin credentials and cannot access the admin API. An admin can create and revoke individual report-viewer accounts under **Admin → Report access**. Revoking an account immediately invalidates its active session. Ensure the backend environment (`/opt/blocweather/.env` in deployment) has a unique `JWT_SECRET`; the backend no longer falls back to a public default.
+The `/insights` section provides read-only access to user condition reports (including CSV export) and the latest interactive ClimbCompare analysis. Report-viewer credentials are separate from admin credentials and cannot access the admin API. An admin can create and revoke individual report-viewer accounts under **Admin → Report access**; revoking an account immediately invalidates its active session. An authenticated admin can also open Insights using their existing admin session. Ensure the backend environment (`/opt/blocweather/.env` in deployment) has a unique `JWT_SECRET`; the backend no longer falls back to a public default.
 
 The ClimbCompare visualization displays the generated `/opt/blocweather/compare_data/report.html` file. It becomes available after the scheduled report job has generated it. The backend reads `../compare_data/report.html` relative to its working directory by default; set `CLIMBCOMPARE_REPORT_PATH` in the backend environment to override it.
 
 ### Admin pipeline health
 
-The Admin **Health** tab shows the last five ClimbCompare collection runs and, for every BlocWeather crag, recent weather-fetch and wetness-calculation results. Green means no recent failures; yellow means at least one of the latest five runs failed; red means the latest three runs failed consecutively. Gray means there is no recorded history yet. BlocWeather run history is stored in PostgreSQL; ClimbCompare collection history is stored in `compare_data/health/collect-runs.tsv`. Run the deployment script (which applies migration `007_health_runs.sql`) or apply that migration manually before using the dashboard. On local development, `sqlx migrate run` applies it.
+The Admin **Health** tab shows the last five ClimbCompare collection runs and, for every BlocWeather crag, recent weather-fetch and wetness-calculation results. Its summary counts healthy, warning, failing, and no-history pipeline components; search by crag name or filter to crags with warnings or failures. Green means no recent failures; yellow means at least one of the latest five runs failed; red means the latest three runs failed consecutively. Gray means there is no recorded history yet. BlocWeather run history is stored in PostgreSQL; ClimbCompare collection history is stored in `compare_data/health/collect-runs.tsv`. Run the deployment script (which applies migration `007_health_runs.sql`) or apply that migration manually before using the dashboard. On local development, `sqlx migrate run` applies it.
 
 ### Admin exports and location import
 
 - **Reports → Export CSV** downloads the user reports, including comments and calculated saturation.
 - **Spots → Export locations JSON** downloads countries, regions, and crags with their IDs and relationships.
 - **Spots → Weather CSV** on each crag row downloads that crag's weather history and corresponding wetness calculations.
+- **Admin → Download database backup** downloads a PostgreSQL custom-format dump generated with `pg_dump` on the backend host. Restore it to a database with `pg_restore --no-owner --no-acl --dbname=YOUR_DATABASE blocweather-database-YYYY-MM-DD.dump`.
 
 To merge a locations JSON export into a local database, first apply all BlocWeather migrations to that database and enable PostGIS. Copy the downloaded JSON into the local repository, then from its root run:
 

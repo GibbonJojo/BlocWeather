@@ -1,4 +1,5 @@
 use axum::{
+    body::Body,
     extract::{Path, State},
     http::{header, HeaderValue, StatusCode},
     response::{Html, IntoResponse, Json, Response},
@@ -488,6 +489,57 @@ pub async fn export_locations_handler(
         "regions": regions,
         "crags": crags,
     })))
+}
+
+pub async fn export_database_handler() -> Result<Response, (StatusCode, String)> {
+    let database_url = std::env::var("DATABASE_URL").map_err(|error| {
+        tracing::error!("DATABASE_URL is unavailable for database export: {:?}", error);
+        (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "Database backup is not configured".to_string(),
+        )
+    })?;
+    let output = tokio::process::Command::new("pg_dump")
+        .args(["--format=custom", "--no-owner", "--no-privileges", "--dbname"])
+        .arg(database_url)
+        .output()
+        .await
+        .map_err(|error| {
+            tracing::error!("Could not start pg_dump: {:?}", error);
+            (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "Could not start database backup".to_string(),
+            )
+        })?;
+
+    if !output.status.success() {
+        tracing::error!(
+            "pg_dump failed with {}: {}",
+            output.status,
+            String::from_utf8_lossy(&output.stderr)
+        );
+        return Err((
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "Database backup failed".to_string(),
+        ));
+    }
+
+    let filename = format!("blocweather-database-{}.dump", Utc::now().format("%Y-%m-%d"));
+    let mut response = Response::new(Body::from(output.stdout));
+    response.headers_mut().insert(
+        header::CONTENT_TYPE,
+        HeaderValue::from_static("application/octet-stream"),
+    );
+    response.headers_mut().insert(
+        header::CONTENT_DISPOSITION,
+        HeaderValue::from_str(&format!("attachment; filename=\"{filename}\""))
+            .expect("generated filename contains only safe characters"),
+    );
+    response.headers_mut().insert(
+        header::CACHE_CONTROL,
+        HeaderValue::from_static("private, no-store"),
+    );
+    Ok(response)
 }
 
 #[derive(Serialize, sqlx::FromRow)]

@@ -363,6 +363,14 @@ class ApiClient {
 		);
 	}
 
+	async adminDownloadDatabase(token: string): Promise<void> {
+		return this.downloadAdminFile(
+			'/admin/exports/database',
+			`blocweather-database-${new Date().toISOString().slice(0, 10)}.dump`,
+			token
+		);
+	}
+
 	async adminDownloadSpotWeather(token: string, spotId: string): Promise<void> {
 		return this.downloadAdminFile(
 			`/admin/spots/${encodeURIComponent(spotId)}/weather.csv`,
