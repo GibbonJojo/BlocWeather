@@ -10,6 +10,7 @@ data_dir="$repo/compare_data"
 log_dir="$data_dir/logs"
 health_dir="$data_dir/health"
 health_log="$health_dir/collect-runs.tsv"
+service_health_log="$health_dir/collect-services.tsv"
 db="$data_dir/climbcompare.sqlite"
 env_file="${CLIMBCOMPARE_ENV:-$HOME/.config/climbcompare.env}"
 py="$project/.venv/bin/python"
@@ -27,16 +28,36 @@ fi
 mkdir -p "$data_dir" "$log_dir" "$health_dir"
 
 record_collect_health() {
-    [[ "$job" == "collect" ]] || return 0
+    [[ "$job" == "collect" || "$job" == "condicaster" ]] || return 0
     local exit_code="$1"
+    local run_output="${2:-}"
     local status="success"
     [[ "$exit_code" -eq 0 ]] || status="failure"
+    local recorded_at
+    recorded_at="$(date -u +%Y-%m-%dT%H:%M:%S.%NZ)"
+
+    if [[ "$job" == "collect" ]]; then
+        {
+            flock -x 8
+            printf '%s\t%s\t%s\n' "$recorded_at" "$status" "$exit_code" >> "$health_log"
+            tail -n 100 "$health_log" > "$health_log.tmp"
+            mv -f "$health_log.tmp" "$health_log"
+        } 8>"$health_log.lock"
+    fi
+
+    [[ -r "$run_output" ]] || return 0
     {
         flock -x 8
-        printf '%s\t%s\t%s\n' "$(date -u +%Y-%m-%dT%H:%M:%S.%NZ)" "$status" "$exit_code" >> "$health_log"
-        tail -n 100 "$health_log" > "$health_log.tmp"
-        mv -f "$health_log.tmp" "$health_log"
-    } 8>"$health_log.lock"
+        while IFS= read -r line; do
+            if [[ "$line" =~ ^([[:alnum:]_]+):[[:space:]]saved=([0-9]+)[[:space:]]skipped=([0-9]+)[[:space:]]errors=([0-9]+)$ ]]; then
+                printf '%s\t%s\t%s\t%s\t%s\n' \
+                    "$recorded_at" "${BASH_REMATCH[1]}" "${BASH_REMATCH[2]}" \
+                    "${BASH_REMATCH[3]}" "${BASH_REMATCH[4]}" >> "$service_health_log"
+            fi
+        done < "$run_output"
+        tail -n 1000 "$service_health_log" > "$service_health_log.tmp"
+        mv -f "$service_health_log.tmp" "$service_health_log"
+    } 8>"$service_health_log.lock"
 }
 
 if [[ ! -x "$py" ]]; then
@@ -64,6 +85,7 @@ case "$job" in
 esac
 
 log="$log_dir/$job-$(date -u +%Y-%m).log"
+run_output="$log_dir/.$job-run-$$.log"
 if [[ -t 1 ]]; then
     echo "ClimbCompare output is also being saved to $log"
 fi
@@ -104,22 +126,25 @@ run() {
         fi
         exit 75
     fi
+    : > "$run_output"
     if [[ -t 1 ]]; then
-        run 2>&1 | tee -a "$log"
+        run 2>&1 | tee -a "$log" "$run_output"
         code=${PIPESTATUS[0]}
     else
-        run >> "$log" 2>&1
-        code=$?
+        run 2>&1 | tee -a "$log" "$run_output" >/dev/null
+        code=${PIPESTATUS[0]}
     fi
     exit "$code"
 ) 9>"$log_dir/$job.lock"
 code=$?
 
 if [[ $code -eq 75 ]]; then
+    rm -f "$run_output"
     exit 0
 fi
 
-record_collect_health "$code"
+record_collect_health "$code" "$run_output"
+rm -f "$run_output"
 
 if [[ $code -ne 0 ]]; then
     echo "ClimbCompare $job failed with exit $code; see $log" >&2

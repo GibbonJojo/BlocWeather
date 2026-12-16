@@ -136,6 +136,45 @@
 			</div>
 		</article>
 
+		<section class="space-y-3">
+			<div>
+				<h3 class="font-medium text-gray-900">Latest results by ClimbCompare service</h3>
+				<p class="text-xs text-gray-500">Saved, skipped, and errored items from each service's latest collection.</p>
+			</div>
+			{#if health.climbcompare_services.length === 0}
+				<p class="rounded-lg border border-gray-200 bg-white p-4 text-sm text-gray-500">
+					Per-service results will appear after the next ClimbCompare collection.
+				</p>
+			{:else}
+				<div class="overflow-x-auto rounded-lg border border-gray-200 bg-white">
+					<table class="w-full text-sm text-left">
+						<thead class="bg-gray-50 text-xs text-gray-500">
+							<tr>
+								<th class="px-4 py-3 font-medium">Service</th>
+								<th class="px-4 py-3 font-medium">Last run</th>
+								<th class="px-4 py-3 font-medium">Saved</th>
+								<th class="px-4 py-3 font-medium">Skipped</th>
+								<th class="px-4 py-3 font-medium">Errors</th>
+							</tr>
+						</thead>
+						<tbody>
+							{#each health.climbcompare_services as result (result.service)}
+								<tr class="border-t border-gray-100">
+									<td class="px-4 py-3 font-medium text-gray-900">{result.service}</td>
+									<td class="px-4 py-3 text-gray-500">{formatDate(result.recorded_at)}</td>
+									<td class="px-4 py-3 text-gray-700">{result.saved}</td>
+									<td class="px-4 py-3 text-gray-700">{result.skipped}</td>
+									<td class="px-4 py-3 {result.errors > 0 ? 'font-medium text-red-600' : 'text-gray-700'}">
+										{result.errors}
+									</td>
+								</tr>
+							{/each}
+						</tbody>
+					</table>
+				</div>
+			{/if}
+		</section>
+
 		<div class="overflow-x-auto rounded-lg border border-gray-200 bg-white">
 			<div class="flex flex-wrap items-center justify-between gap-3 border-b border-gray-100 p-3">
 				<input

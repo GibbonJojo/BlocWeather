@@ -204,8 +204,17 @@ export interface SpotHealth {
 	wetness_calculation: ComponentHealth;
 }
 
+export interface ClimbCompareServiceRun {
+	service: string;
+	saved: number;
+	skipped: number;
+	errors: number;
+	recorded_at: string;
+}
+
 export interface AdminHealth {
 	climbcompare_fetch: ComponentHealth;
+	climbcompare_services: ClimbCompareServiceRun[];
 	crags: SpotHealth[];
 }
 

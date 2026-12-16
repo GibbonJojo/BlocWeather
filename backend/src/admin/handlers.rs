@@ -1000,7 +1000,17 @@ pub struct SpotHealth {
 #[derive(Serialize)]
 pub struct AdminHealth {
     pub climbcompare_fetch: ComponentHealth,
+    pub climbcompare_services: Vec<ClimbCompareServiceRun>,
     pub crags: Vec<SpotHealth>,
+}
+
+#[derive(Serialize)]
+pub struct ClimbCompareServiceRun {
+    pub service: String,
+    pub saved: u64,
+    pub skipped: u64,
+    pub errors: u64,
+    pub recorded_at: DateTime<Utc>,
 }
 
 #[derive(sqlx::FromRow)]
@@ -1121,6 +1131,99 @@ fn read_climbcompare_health(
     Ok(component_health(runs))
 }
 
+fn parse_climbcompare_service_runs(contents: &str) -> Vec<ClimbCompareServiceRun> {
+    let mut latest = std::collections::HashMap::<String, ClimbCompareServiceRun>::new();
+    for line in contents.lines() {
+        let mut fields = line.split('\t');
+        let (Some(timestamp), Some(service), Some(saved), Some(skipped), Some(errors)) = (
+            fields.next(),
+            fields.next(),
+            fields.next(),
+            fields.next(),
+            fields.next(),
+        ) else {
+            tracing::warn!("Ignoring malformed ClimbCompare service health row");
+            continue;
+        };
+        if fields.next().is_some() || service.is_empty() {
+            tracing::warn!("Ignoring malformed ClimbCompare service health row");
+            continue;
+        }
+
+        let recorded_at = match DateTime::parse_from_rfc3339(timestamp) {
+            Ok(value) => value.with_timezone(&Utc),
+            Err(error) => {
+                tracing::warn!("Ignoring ClimbCompare service row with invalid timestamp: {error}");
+                continue;
+            }
+        };
+        let counts = (saved.parse::<u64>(), skipped.parse::<u64>(), errors.parse::<u64>());
+        let (Ok(saved), Ok(skipped), Ok(errors)) = counts else {
+            tracing::warn!("Ignoring ClimbCompare service row with invalid counts");
+            continue;
+        };
+
+        let run = ClimbCompareServiceRun {
+            service: service.to_string(),
+            saved,
+            skipped,
+            errors,
+            recorded_at,
+        };
+        let is_latest = latest
+            .get(service)
+            .map_or(true, |current| run.recorded_at > current.recorded_at);
+        if is_latest {
+            latest.insert(service.to_string(), run);
+        }
+    }
+
+    let mut runs = latest.into_values().collect::<Vec<_>>();
+    runs.sort_by(|a, b| a.service.cmp(&b.service));
+    runs
+}
+
+#[cfg(test)]
+mod climbcompare_service_health_tests {
+    use super::*;
+
+    #[test]
+    fn keeps_the_latest_summary_per_service() {
+        let runs = parse_climbcompare_service_runs(
+            "2026-12-15T10:00:00Z\tbeta_rocks\t2\t1\t0\n\
+             2026-12-16T10:00:00Z\tbeta_rocks\t3\t0\t1\n\
+             2026-12-16T10:01:00Z\tclimbit\t1\t2\t0\n",
+        );
+
+        assert_eq!(runs.len(), 2);
+        assert_eq!(runs[0].service, "beta_rocks");
+        assert_eq!((runs[0].saved, runs[0].skipped, runs[0].errors), (3, 0, 1));
+        assert_eq!(runs[1].service, "climbit");
+        assert_eq!((runs[1].saved, runs[1].skipped, runs[1].errors), (1, 2, 0));
+    }
+}
+
+fn read_climbcompare_service_health(
+    path: &std::path::Path,
+) -> Result<Vec<ClimbCompareServiceRun>, (StatusCode, String)> {
+    let contents = match std::fs::read_to_string(path) {
+        Ok(contents) => contents,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
+        Err(error) => {
+            tracing::error!(
+                "Failed to read ClimbCompare service health log {:?}: {:?}",
+                path,
+                error
+            );
+            return Err((
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "Could not read ClimbCompare service health".to_string(),
+            ));
+        }
+    };
+    Ok(parse_climbcompare_service_runs(&contents))
+}
+
 pub async fn admin_health_handler(
     State(state): State<AppState>,
 ) -> Result<Json<AdminHealth>, (StatusCode, String)> {
@@ -1207,9 +1310,16 @@ pub async fn admin_health_handler(
         .map(std::path::PathBuf::from)
         .unwrap_or_else(|| std::path::PathBuf::from("../compare_data/health/collect-runs.tsv"));
     let climbcompare_fetch = read_climbcompare_health(&health_path)?;
+    let service_health_path = std::env::var_os("CLIMBCOMPARE_SERVICE_HEALTH_LOG")
+        .map(std::path::PathBuf::from)
+        .unwrap_or_else(|| {
+            std::path::PathBuf::from("../compare_data/health/collect-services.tsv")
+        });
+    let climbcompare_services = read_climbcompare_service_health(&service_health_path)?;
 
     Ok(Json(AdminHealth {
         climbcompare_fetch,
+        climbcompare_services,
         crags,
     }))
 }

@@ -93,7 +93,10 @@ def cmd_snapshot(args, db: Database) -> int:
     if "condicaster" in args.source:
         key = _api_key()
         if not key:
-            print(f"condicaster: skipped, {API_KEY_ENV} is not set")
+            _print_result(
+                "condicaster",
+                CollectResult(skipped=len(crags), notes=[f"{API_KEY_ENV} is not set"]),
+            )
         else:
             result = condicaster.collect(
                 db,
