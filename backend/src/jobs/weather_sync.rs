@@ -88,11 +88,23 @@ async fn run_weather_sync(db: &PgPool, api_url: &str) -> Result<(), anyhow::Erro
         match fetcher.fetch_weather_batch(coordinates, 14, 14).await {
             Ok(weather_data) => {
                 for (spot, spot_weather) in batch.iter().zip(weather_data.iter()) {
+                    record_spot_health(db, spot.id, "weather_fetch", true, None).await;
                     match process_spot_weather(db, spot, spot_weather).await {
-                        Ok(_) => total_updated += 1,
+                        Ok(_) => {
+                            total_updated += 1;
+                            record_spot_health(db, spot.id, "wetness_calculation", true, None).await;
+                        }
                         Err(e) => {
                             tracing::error!("Failed to process spot {}: {}", spot.name, e);
                             total_errors += 1;
+                            record_spot_health(
+                                db,
+                                spot.id,
+                                "wetness_calculation",
+                                false,
+                                Some(&e.to_string()),
+                            )
+                            .await;
                         }
                     }
                 }
@@ -100,6 +112,17 @@ async fn run_weather_sync(db: &PgPool, api_url: &str) -> Result<(), anyhow::Erro
             Err(e) => {
                 tracing::error!("Failed to fetch weather for batch {}: {}", batch_num + 1, e);
                 total_errors += batch.len();
+                for spot in batch {
+                    let message = e.to_string();
+                    record_spot_health(
+                        db,
+                        spot.id,
+                        "weather_fetch",
+                        false,
+                        Some(&message),
+                    )
+                    .await;
+                }
             }
         }
 
@@ -116,6 +139,32 @@ async fn run_weather_sync(db: &PgPool, api_url: &str) -> Result<(), anyhow::Erro
     );
 
     Ok(())
+}
+
+async fn record_spot_health(
+    db: &PgPool,
+    spot_id: Uuid,
+    component: &str,
+    succeeded: bool,
+    error: Option<&str>,
+) {
+    if let Err(e) = sqlx::query(
+        "INSERT INTO spot_health_runs (spot_id, component, succeeded, error) VALUES ($1, $2, $3, $4)",
+    )
+    .bind(spot_id)
+    .bind(component)
+    .bind(succeeded)
+    .bind(error)
+    .execute(db)
+    .await
+    {
+        tracing::error!(
+            "Could not record {} health for spot {}: {}",
+            component,
+            spot_id,
+            e
+        );
+    }
 }
 
 /// Spot data from database

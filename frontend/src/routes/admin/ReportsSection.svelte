@@ -44,7 +44,7 @@
 		return { text: 'Mismatch', cls: 'text-red-600' };
 	}
 
-	function satPct(v?: number) {
+	function satPct(v?: number | null) {
 		return v != null ? `${(v * 100).toFixed(0)}%` : '—';
 	}
 
@@ -52,6 +52,37 @@
 		return new Date(iso).toLocaleString(undefined, {
 			month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit'
 		});
+	}
+
+	function csvCell(value: string | number | undefined | null): string {
+		let text = value == null ? '' : String(value);
+		if (/^[\u0000-\u0020]*[=+\-@]/.test(text)) text = `'${text}`;
+		return `"${text.replace(/"/g, '""')}"`;
+	}
+
+	function exportCsv() {
+		const columns: Array<[string, (report: AdminReport) => string | number | undefined | null]> = [
+			['report_id', (r) => r.id],
+			['spot_id', (r) => r.spot_id],
+			['spot_name', (r) => r.spot_name],
+			['observed_at', (r) => r.observed_at],
+			['status', (r) => r.status],
+			['comment', (r) => r.comment],
+			['reported_at', (r) => r.reported_at],
+			['calc_min_saturation', (r) => r.calc_min_saturation],
+			['calc_max_saturation', (r) => r.calc_max_saturation]
+		];
+		const rows = [
+			columns.map(([label]) => csvCell(label)).join(','),
+			...reports.map((report) => columns.map(([, value]) => csvCell(value(report))).join(','))
+		];
+		const blob = new Blob([`\uFEFF${rows.join('\r\n')}`], { type: 'text/csv;charset=utf-8' });
+		const url = URL.createObjectURL(blob);
+		const link = document.createElement('a');
+		link.href = url;
+		link.download = `blocweather-reports-${new Date().toISOString().slice(0, 10)}.csv`;
+		link.click();
+		setTimeout(() => URL.revokeObjectURL(url), 0);
 	}
 
 	function sortValue(r: AdminReport): string | number {
@@ -107,7 +138,16 @@
 	{:else}
 		<div class="flex items-center justify-between">
 			<span class="text-sm text-gray-500">{reports.length} reports</span>
-			<span class="text-xs text-gray-400">Algorithm range compared to reported status</span>
+			<div class="flex items-center gap-3">
+				<span class="text-xs text-gray-400">Algorithm range compared to reported status</span>
+				<button
+					on:click={exportCsv}
+					disabled={reports.length === 0}
+					class="px-3 py-1.5 border border-gray-300 rounded-lg text-sm hover:bg-gray-50 disabled:opacity-40"
+				>
+					Export CSV
+				</button>
+			</div>
 		</div>
 
 		{#if reports.length === 0}

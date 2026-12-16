@@ -75,8 +75,11 @@ export interface MapSpot {
 	saturation?: number; // max_saturation 0–1
 	classification?: WetnessClass;
 	country_slug: string;
+	country_name: string;
 	region_slug: string;
+	region_name: string;
 	spot_slug: string;
+	climbing_types: string[];
 }
 
 export interface SpotClassification {
@@ -170,10 +173,40 @@ export interface AdminReport {
 	spot_name: string;
 	observed_at: string;
 	status: string;
-	comment?: string;
+	comment?: string | null;
 	reported_at: string;
-	calc_min_saturation?: number;
-	calc_max_saturation?: number;
+	calc_min_saturation?: number | null;
+	calc_max_saturation?: number | null;
+}
+
+export interface ReportViewer {
+	id: string;
+	username: string;
+	created_at: string;
+	last_login_at?: string | null;
+}
+
+export interface HealthRun {
+	succeeded: boolean;
+	recorded_at: string;
+	error?: string | null;
+}
+
+export interface ComponentHealth {
+	status: 'green' | 'yellow' | 'red' | 'unknown';
+	runs: HealthRun[];
+}
+
+export interface SpotHealth {
+	spot_id: string;
+	spot_name: string;
+	weather_fetch: ComponentHealth;
+	wetness_calculation: ComponentHealth;
+}
+
+export interface AdminHealth {
+	climbcompare_fetch: ComponentHealth;
+	crags: SpotHealth[];
 }
 
 export interface CreateSpotData {
@@ -225,6 +258,26 @@ class ApiClient {
 
 	private auth(token: string): Record<string, string> {
 		return { 'Authorization': `Bearer ${token}` };
+	}
+
+	private async downloadAdminFile(endpoint: string, filename: string, token: string): Promise<void> {
+		const url = `${this.baseUrl}${endpoint}`;
+		try {
+			const response = await fetch(url, { headers: this.auth(token) });
+			if (!response.ok) {
+				throw new Error(`API error: ${response.status} ${response.statusText}`);
+			}
+			const blob = await response.blob();
+			const objectUrl = URL.createObjectURL(blob);
+			const link = document.createElement('a');
+			link.href = objectUrl;
+			link.download = filename;
+			link.click();
+			setTimeout(() => URL.revokeObjectURL(objectUrl), 0);
+		} catch (error) {
+			console.error(`Admin download failed: ${url}`, error);
+			throw error;
+		}
 	}
 
 	// ── Public endpoints ──────────────────────────────────────────────────────
@@ -296,6 +349,46 @@ class ApiClient {
 			method: 'POST',
 			body: JSON.stringify({ username, password })
 		});
+	}
+
+	async adminGetHealth(token: string): Promise<AdminHealth> {
+		return this.request('/admin/health', { headers: this.auth(token) });
+	}
+
+	async adminDownloadLocations(token: string): Promise<void> {
+		return this.downloadAdminFile(
+			'/admin/exports/locations.json',
+			'blocweather-location-data.json',
+			token
+		);
+	}
+
+	async adminDownloadSpotWeather(token: string, spotId: string): Promise<void> {
+		return this.downloadAdminFile(
+			`/admin/spots/${encodeURIComponent(spotId)}/weather.csv`,
+			`blocweather-weather-${spotId}.csv`,
+			token
+		);
+	}
+
+	async insightsLogin(username: string, password: string): Promise<{ token: string; username: string }> {
+		return this.request('/insights/login', {
+			method: 'POST',
+			body: JSON.stringify({ username, password })
+		});
+	}
+
+	async insightsListReports(token: string): Promise<AdminReport[]> {
+		return this.request('/insights/reports', { headers: this.auth(token) });
+	}
+
+	async insightsClimbCompareReport(token: string): Promise<string> {
+		const url = `${this.baseUrl}/insights/climbcompare/report`;
+		const response = await fetch(url, { headers: this.auth(token) });
+		if (!response.ok) {
+			throw new Error(`API error: ${response.status} ${response.statusText}`);
+		}
+		return response.text();
 	}
 
 	// Spots
@@ -387,6 +480,26 @@ class ApiClient {
 		return this.request(`/admin/reports/${reportId}`, {
 			method: 'DELETE',
 			headers: this.auth(token),
+		});
+	}
+
+	// Report-only account management
+	async adminListReportViewers(token: string): Promise<ReportViewer[]> {
+		return this.request('/admin/report-viewers', { headers: this.auth(token) });
+	}
+
+	async adminCreateReportViewer(token: string, username: string, password: string): Promise<ReportViewer> {
+		return this.request('/admin/report-viewers', {
+			method: 'POST',
+			headers: this.auth(token),
+			body: JSON.stringify({ username, password })
+		});
+	}
+
+	async adminDeleteReportViewer(token: string, viewerId: string): Promise<void> {
+		return this.request(`/admin/report-viewers/${viewerId}`, {
+			method: 'DELETE',
+			headers: this.auth(token)
 		});
 	}
 

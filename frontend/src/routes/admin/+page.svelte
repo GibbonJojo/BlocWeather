@@ -6,8 +6,10 @@
 	import RegionsSection from './RegionsSection.svelte';
 	import ReportsSection from './ReportsSection.svelte';
 	import SuggestionsSection from './SuggestionsSection.svelte';
+	import ReportViewersSection from './ReportViewersSection.svelte';
+	import HealthSection from './HealthSection.svelte';
 
-	type Tab = 'spots' | 'countries' | 'regions' | 'reports' | 'suggestions';
+	type Tab = 'spots' | 'countries' | 'regions' | 'reports' | 'suggestions' | 'access' | 'health';
 
 	let token = '';
 	let username = '';
@@ -53,6 +55,8 @@
 		{ id: 'regions',   label: 'Regions' },
 		{ id: 'reports',     label: 'Reports' },
 		{ id: 'suggestions', label: 'Suggestions' },
+		{ id: 'access',      label: 'Report access' },
+		{ id: 'health',      label: 'Health' },
 	];
 </script>
 
@@ -131,6 +135,10 @@
 				<ReportsSection {token} />
 			{:else if activeTab === 'suggestions'}
 				<SuggestionsSection {token} />
+			{:else if activeTab === 'access'}
+				<ReportViewersSection {token} />
+			{:else if activeTab === 'health'}
+				<HealthSection {token} />
 			{/if}
 		</div>
 	</div>

@@ -1,7 +1,7 @@
 use axum::{
     extract::{Path, State},
-    http::StatusCode,
-    response::Json,
+    http::{header, HeaderValue, StatusCode},
+    response::{Html, IntoResponse, Json, Response},
 };
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
@@ -9,7 +9,10 @@ use sqlx::Row;
 use crate::state::AppState;
 use uuid::Uuid;
 
-use super::auth::{generate_token, verify_credentials, LoginRequest, LoginResponse};
+use super::auth::{
+    generate_token, hash_password, jwt_secret, verify_credentials,
+    verify_report_viewer_credentials, LoginRequest, LoginResponse, Role,
+};
 
 // ==================== Authentication ====================
 
@@ -19,17 +22,130 @@ pub async fn login_handler(
 ) -> Result<Json<LoginResponse>, (StatusCode, String)> {
     let db = &state.db;
     let (user_id, username) = verify_credentials(db, &req.username, &req.password).await?;
+    let jwt_secret = jwt_secret()?;
 
-    let jwt_secret = std::env::var("JWT_SECRET")
-        .unwrap_or_else(|_| "default-secret-change-in-production".to_string());
-
-    let token = generate_token(&user_id, &username, &jwt_secret)
+    let token = generate_token(&user_id, &username, Role::Admin, &jwt_secret)
         .map_err(|e| {
             tracing::error!("Token generation error: {:?}", e);
             (StatusCode::INTERNAL_SERVER_ERROR, "Token generation failed".to_string())
         })?;
 
     Ok(Json(LoginResponse { token, username }))
+}
+
+pub async fn report_viewer_login_handler(
+    State(state): State<AppState>,
+    Json(req): Json<LoginRequest>,
+) -> Result<Json<LoginResponse>, (StatusCode, String)> {
+    let (user_id, username) =
+        verify_report_viewer_credentials(&state.db, &req.username, &req.password).await?;
+    let jwt_secret = jwt_secret()?;
+    let token = generate_token(&user_id, &username, Role::ReportViewer, &jwt_secret).map_err(|e| {
+        tracing::error!("Report viewer token generation error: {:?}", e);
+        (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "Token generation failed".to_string(),
+        )
+    })?;
+    Ok(Json(LoginResponse { token, username }))
+}
+
+#[derive(Debug, Serialize, sqlx::FromRow)]
+pub struct ReportViewer {
+    pub id: Uuid,
+    pub username: String,
+    pub created_at: DateTime<Utc>,
+    pub last_login_at: Option<DateTime<Utc>>,
+}
+
+#[derive(Deserialize)]
+pub struct CreateReportViewerRequest {
+    pub username: String,
+    pub password: String,
+}
+
+pub async fn list_report_viewers_handler(
+    State(state): State<AppState>,
+) -> Result<Json<Vec<ReportViewer>>, (StatusCode, String)> {
+    let viewers = sqlx::query_as::<_, ReportViewer>(
+        "SELECT id, username, created_at, last_login_at FROM report_viewer_users ORDER BY created_at DESC",
+    )
+    .fetch_all(&state.db)
+    .await
+    .map_err(|e| {
+        tracing::error!("Database error listing report viewers: {:?}", e);
+        (StatusCode::INTERNAL_SERVER_ERROR, "Database error".to_string())
+    })?;
+    Ok(Json(viewers))
+}
+
+pub async fn create_report_viewer_handler(
+    State(state): State<AppState>,
+    Json(req): Json<CreateReportViewerRequest>,
+) -> Result<(StatusCode, Json<ReportViewer>), (StatusCode, String)> {
+    let username = req.username.trim();
+    if !(3..=100).contains(&username.len()) {
+        return Err((
+            StatusCode::BAD_REQUEST,
+            "Username must be between 3 and 100 characters".to_string(),
+        ));
+    }
+    if !(12..=128).contains(&req.password.len()) {
+        return Err((
+            StatusCode::BAD_REQUEST,
+            "Password must be between 12 and 128 characters".to_string(),
+        ));
+    }
+    let password_hash = hash_password(&req.password).map_err(|e| {
+        tracing::error!("Failed to hash report viewer password: {:?}", e);
+        (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "Could not create report viewer".to_string(),
+        )
+    })?;
+
+    let viewer = sqlx::query_as::<_, ReportViewer>(
+        r#"
+        INSERT INTO report_viewer_users (username, password_hash)
+        VALUES ($1, $2)
+        RETURNING id, username, created_at, last_login_at
+        "#,
+    )
+    .bind(username)
+    .bind(password_hash)
+    .fetch_one(&state.db)
+    .await
+    .map_err(|e| {
+        if let sqlx::Error::Database(db_error) = &e {
+            if db_error.code().as_deref() == Some("23505") {
+                return (
+                    StatusCode::CONFLICT,
+                    "A report viewer with that username already exists".to_string(),
+                );
+            }
+        }
+        tracing::error!("Database error creating report viewer: {:?}", e);
+        (StatusCode::INTERNAL_SERVER_ERROR, "Database error".to_string())
+    })?;
+    Ok((StatusCode::CREATED, Json(viewer)))
+}
+
+pub async fn delete_report_viewer_handler(
+    State(state): State<AppState>,
+    Path(viewer_id): Path<Uuid>,
+) -> Result<StatusCode, (StatusCode, String)> {
+    let result = sqlx::query("DELETE FROM report_viewer_users WHERE id = $1")
+        .bind(viewer_id)
+        .execute(&state.db)
+        .await
+        .map_err(|e| {
+            tracing::error!("Database error deleting report viewer: {:?}", e);
+            (StatusCode::INTERNAL_SERVER_ERROR, "Database error".to_string())
+        })?;
+    if result.rows_affected() == 0 {
+        return Err((StatusCode::NOT_FOUND, "Report viewer not found".to_string()));
+    }
+    Ok(StatusCode::NO_CONTENT)
 }
 
 // ==================== Spots CRUD ====================
@@ -288,6 +404,211 @@ pub async fn list_spots_admin_handler(
     })?;
 
     Ok(Json(spots))
+}
+
+#[derive(Serialize, sqlx::FromRow)]
+struct LocationCountryExport {
+    id: Uuid,
+    name: String,
+    code: String,
+    slug: String,
+    created_at: DateTime<Utc>,
+}
+
+#[derive(Serialize, sqlx::FromRow)]
+struct LocationRegionExport {
+    id: Uuid,
+    name: String,
+    country_id: Uuid,
+    slug: String,
+    created_at: DateTime<Utc>,
+}
+
+#[derive(Serialize, sqlx::FromRow)]
+struct LocationCragExport {
+    id: Uuid,
+    name: String,
+    slug: String,
+    latitude: f64,
+    longitude: f64,
+    country_id: Uuid,
+    subregion_id: Option<Uuid>,
+    description: Option<String>,
+    elevation_meters: Option<i32>,
+    rock_type: Option<String>,
+    exposure: Option<String>,
+    climbing_types: Vec<String>,
+    created_at: DateTime<Utc>,
+    updated_at: DateTime<Utc>,
+}
+
+pub async fn export_locations_handler(
+    State(state): State<AppState>,
+) -> Result<Json<serde_json::Value>, (StatusCode, String)> {
+    let countries = sqlx::query_as::<_, LocationCountryExport>(
+        "SELECT id, name, code::text AS code, slug, created_at FROM countries ORDER BY name",
+    )
+    .fetch_all(&state.db)
+    .await
+    .map_err(|e| {
+        tracing::error!("Database error exporting countries: {:?}", e);
+        (StatusCode::INTERNAL_SERVER_ERROR, "Could not export countries".to_string())
+    })?;
+    let regions = sqlx::query_as::<_, LocationRegionExport>(
+        "SELECT id, name, country_id, slug, created_at FROM subregions ORDER BY name",
+    )
+    .fetch_all(&state.db)
+    .await
+    .map_err(|e| {
+        tracing::error!("Database error exporting regions: {:?}", e);
+        (StatusCode::INTERNAL_SERVER_ERROR, "Could not export regions".to_string())
+    })?;
+    let crags = sqlx::query_as::<_, LocationCragExport>(
+        r#"
+        SELECT
+            id, name, slug, latitude, longitude, country_id, subregion_id,
+            description, elevation_meters, rock_type::text AS rock_type,
+            exposure::text AS exposure, climbing_types, created_at, updated_at
+        FROM spots
+        ORDER BY name
+        "#,
+    )
+    .fetch_all(&state.db)
+    .await
+    .map_err(|e| {
+        tracing::error!("Database error exporting crags: {:?}", e);
+        (StatusCode::INTERNAL_SERVER_ERROR, "Could not export crags".to_string())
+    })?;
+
+    Ok(Json(serde_json::json!({
+        "format": "blocweather-location-data",
+        "version": 1,
+        "exported_at": Utc::now(),
+        "countries": countries,
+        "regions": regions,
+        "crags": crags,
+    })))
+}
+
+#[derive(Serialize, sqlx::FromRow)]
+struct WeatherExportRow {
+    timestamp: DateTime<Utc>,
+    temperature_c: f32,
+    dewpoint_c: Option<f32>,
+    humidity_percent: i32,
+    precipitation_mm: f32,
+    cloud_cover_percent: i32,
+    wind_speed_kmh: f32,
+    wind_direction_degrees: Option<i32>,
+    solar_radiation_wm2: Option<f32>,
+    sunshine_duration_s: Option<f32>,
+    pressure_hpa: Option<f32>,
+    is_forecast: bool,
+    fetched_at: DateTime<Utc>,
+    rock_surface_temp_min_c: Option<f32>,
+    rock_surface_temp_max_c: Option<f32>,
+    min_saturation: Option<f32>,
+    max_saturation: Option<f32>,
+    calculated_at: Option<DateTime<Utc>>,
+}
+
+fn csv_row(values: impl IntoIterator<Item = String>) -> String {
+    let mut row = values
+        .into_iter()
+        .map(|value| format!("\"{}\"", value.replace('"', "\"\"")))
+        .collect::<Vec<_>>()
+        .join(",");
+    row.push_str("\r\n");
+    row
+}
+
+fn optional_csv<T: std::fmt::Display>(value: Option<T>) -> String {
+    value.map(|item| item.to_string()).unwrap_or_default()
+}
+
+pub async fn export_spot_weather_handler(
+    State(state): State<AppState>,
+    Path(spot_id): Path<Uuid>,
+) -> Result<Response, (StatusCode, String)> {
+    let exists = sqlx::query_scalar::<_, bool>("SELECT EXISTS(SELECT 1 FROM spots WHERE id = $1)")
+        .bind(spot_id)
+        .fetch_one(&state.db)
+        .await
+        .map_err(|e| {
+            tracing::error!("Database error checking spot for weather export: {:?}", e);
+            (StatusCode::INTERNAL_SERVER_ERROR, "Could not export weather".to_string())
+        })?;
+    if !exists {
+        return Err((StatusCode::NOT_FOUND, "Crag not found".to_string()));
+    }
+
+    let rows = sqlx::query_as::<_, WeatherExportRow>(
+        r#"
+        SELECT
+            wd.timestamp, wd.temperature_c, wd.dewpoint_c, wd.humidity_percent,
+            wd.precipitation_mm, wd.cloud_cover_percent, wd.wind_speed_kmh,
+            wd.wind_direction_degrees, wd.solar_radiation_wm2, wd.sunshine_duration_s,
+            wd.pressure_hpa, wd.is_forecast, wd.fetched_at,
+            cc.rock_surface_temp_min_c, cc.rock_surface_temp_max_c,
+            cc.min_saturation, cc.max_saturation, cc.calculated_at
+        FROM weather_data wd
+        LEFT JOIN climbing_conditions cc
+            ON cc.spot_id = wd.spot_id AND cc.timestamp = wd.timestamp
+        WHERE wd.spot_id = $1
+        ORDER BY wd.timestamp
+        "#,
+    )
+    .bind(spot_id)
+    .fetch_all(&state.db)
+    .await
+    .map_err(|e| {
+        tracing::error!("Database error exporting weather for {}: {:?}", spot_id, e);
+        (StatusCode::INTERNAL_SERVER_ERROR, "Could not export weather".to_string())
+    })?;
+
+    let mut csv = String::from(
+        "timestamp,temperature_c,dewpoint_c,humidity_percent,precipitation_mm,cloud_cover_percent,wind_speed_kmh,wind_direction_degrees,solar_radiation_wm2,sunshine_duration_s,pressure_hpa,is_forecast,fetched_at,rock_surface_temp_min_c,rock_surface_temp_max_c,min_saturation,max_saturation,calculated_at\r\n",
+    );
+    for row in rows {
+        csv.push_str(&csv_row([
+            row.timestamp.to_rfc3339(),
+            row.temperature_c.to_string(),
+            optional_csv(row.dewpoint_c),
+            row.humidity_percent.to_string(),
+            row.precipitation_mm.to_string(),
+            row.cloud_cover_percent.to_string(),
+            row.wind_speed_kmh.to_string(),
+            optional_csv(row.wind_direction_degrees),
+            optional_csv(row.solar_radiation_wm2),
+            optional_csv(row.sunshine_duration_s),
+            optional_csv(row.pressure_hpa),
+            row.is_forecast.to_string(),
+            row.fetched_at.to_rfc3339(),
+            optional_csv(row.rock_surface_temp_min_c),
+            optional_csv(row.rock_surface_temp_max_c),
+            optional_csv(row.min_saturation),
+            optional_csv(row.max_saturation),
+            row.calculated_at.map(|value| value.to_rfc3339()).unwrap_or_default(),
+        ]));
+    }
+
+    let mut response = csv.into_response();
+    response.headers_mut().insert(
+        header::CONTENT_TYPE,
+        HeaderValue::from_static("text/csv; charset=utf-8"),
+    );
+    response.headers_mut().insert(
+        header::CONTENT_DISPOSITION,
+        HeaderValue::from_str(&format!(
+            "attachment; filename=\"blocweather-weather-{spot_id}.csv\""
+        ))
+        .expect("UUID is safe in a content-disposition filename"),
+    );
+    response.headers_mut().insert(
+        header::CACHE_CONTROL,
+        HeaderValue::from_static("private, no-store"),
+    );
+    Ok(response)
 }
 
 // ==================== Countries CRUD ====================
@@ -554,7 +875,6 @@ pub async fn list_reports_handler(
             ON cc.spot_id = cr.spot_id
             AND cc.timestamp = date_trunc('hour', cr.observed_at)
         ORDER BY cr.reported_at DESC
-        LIMIT 200
         "#
     )
     .fetch_all(&state.db)
@@ -565,6 +885,281 @@ pub async fn list_reports_handler(
     })?;
 
     Ok(Json(reports))
+}
+
+pub async fn climbcompare_report_handler(
+    State(_state): State<AppState>,
+) -> Result<Response, (StatusCode, String)> {
+    let path = std::env::var_os("CLIMBCOMPARE_REPORT_PATH")
+        .map(std::path::PathBuf::from)
+        .unwrap_or_else(|| std::path::PathBuf::from("../compare_data/report.html"));
+
+    let report = tokio::fs::read_to_string(&path).await.map_err(|e| {
+        if e.kind() == std::io::ErrorKind::NotFound {
+            return (
+                StatusCode::NOT_FOUND,
+                "ClimbCompare report has not been generated yet".to_string(),
+            );
+        }
+        tracing::error!("Failed to read ClimbCompare report at {:?}: {:?}", path, e);
+        (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "Could not read ClimbCompare report".to_string(),
+        )
+    })?;
+    let mut response = Html(report).into_response();
+    response.headers_mut().insert(
+        header::CACHE_CONTROL,
+        HeaderValue::from_static("private, no-store"),
+    );
+    Ok(response)
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum HealthStatus {
+    Green,
+    Yellow,
+    Red,
+    Unknown,
+}
+
+#[derive(Serialize)]
+pub struct HealthRun {
+    pub succeeded: bool,
+    pub recorded_at: DateTime<Utc>,
+    pub error: Option<String>,
+}
+
+#[derive(Serialize)]
+pub struct ComponentHealth {
+    pub status: HealthStatus,
+    pub runs: Vec<HealthRun>,
+}
+
+#[derive(Serialize)]
+pub struct SpotHealth {
+    pub spot_id: Uuid,
+    pub spot_name: String,
+    pub weather_fetch: ComponentHealth,
+    pub wetness_calculation: ComponentHealth,
+}
+
+#[derive(Serialize)]
+pub struct AdminHealth {
+    pub climbcompare_fetch: ComponentHealth,
+    pub crags: Vec<SpotHealth>,
+}
+
+#[derive(sqlx::FromRow)]
+struct SpotHealthRow {
+    spot_id: Uuid,
+    component: String,
+    succeeded: bool,
+    recorded_at: DateTime<Utc>,
+    error: Option<String>,
+}
+
+fn health_status(runs: &[HealthRun]) -> HealthStatus {
+    if runs.is_empty() {
+        return HealthStatus::Unknown;
+    }
+    if runs.len() >= 3 && runs.iter().take(3).all(|run| !run.succeeded) {
+        return HealthStatus::Red;
+    }
+    if runs.iter().take(5).any(|run| !run.succeeded) {
+        return HealthStatus::Yellow;
+    }
+    HealthStatus::Green
+}
+
+#[cfg(test)]
+mod health_tests {
+    use super::*;
+
+    fn runs(successes: &[bool]) -> Vec<HealthRun> {
+        successes
+            .iter()
+            .map(|&succeeded| HealthRun {
+                succeeded,
+                recorded_at: Utc::now(),
+                error: None,
+            })
+            .collect()
+    }
+
+    #[test]
+    fn health_is_unknown_without_run_history() {
+        assert!(matches!(health_status(&[]), HealthStatus::Unknown));
+    }
+
+    #[test]
+    fn any_failure_in_five_runs_is_yellow() {
+        assert!(matches!(
+            health_status(&runs(&[true, true, false, true, true])),
+            HealthStatus::Yellow
+        ));
+    }
+
+    #[test]
+    fn three_most_recent_failures_are_red() {
+        assert!(matches!(
+            health_status(&runs(&[false, false, false, true, true])),
+            HealthStatus::Red
+        ));
+    }
+
+    #[test]
+    fn five_recent_successes_are_green() {
+        assert!(matches!(
+            health_status(&runs(&[true, true, true, true, true])),
+            HealthStatus::Green
+        ));
+    }
+}
+
+fn component_health(runs: Vec<HealthRun>) -> ComponentHealth {
+    let runs = runs.into_iter().take(5).collect::<Vec<_>>();
+    ComponentHealth {
+        status: health_status(&runs),
+        runs,
+    }
+}
+
+fn read_climbcompare_health(
+    path: &std::path::Path,
+) -> Result<ComponentHealth, (StatusCode, String)> {
+    let contents = match std::fs::read_to_string(path) {
+        Ok(contents) => contents,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+            return Ok(component_health(Vec::new()));
+        }
+        Err(e) => {
+            tracing::error!("Failed to read ClimbCompare health log {:?}: {:?}", path, e);
+            return Err((
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "Could not read ClimbCompare health".to_string(),
+            ));
+        }
+    };
+
+    let mut runs = contents
+        .lines()
+        .filter_map(|line| {
+            let mut fields = line.splitn(3, '\t');
+            let timestamp = fields.next()?;
+            let status = fields.next()?;
+            let exit_code = fields.next();
+            let recorded_at = DateTime::parse_from_rfc3339(timestamp)
+                .ok()?
+                .with_timezone(&Utc);
+            Some(HealthRun {
+                succeeded: status == "success",
+                recorded_at,
+                error: (status != "success").then(|| {
+                    format!(
+                        "ClimbCompare collect exited with {}",
+                        exit_code.unwrap_or("unknown")
+                    )
+                }),
+            })
+        })
+        .collect::<Vec<_>>();
+    runs.sort_by(|a, b| b.recorded_at.cmp(&a.recorded_at));
+    Ok(component_health(runs))
+}
+
+pub async fn admin_health_handler(
+    State(state): State<AppState>,
+) -> Result<Json<AdminHealth>, (StatusCode, String)> {
+    let rows = sqlx::query_as::<_, SpotHealthRow>(
+        r#"
+        SELECT spot_id, spot_name, component, succeeded, recorded_at, error
+        FROM (
+            SELECT
+                shr.spot_id,
+                s.name AS spot_name,
+                shr.component,
+                shr.succeeded,
+                shr.recorded_at,
+                shr.error,
+                ROW_NUMBER() OVER (
+                    PARTITION BY shr.spot_id, shr.component
+                    ORDER BY shr.recorded_at DESC, shr.id DESC
+                ) AS run_number
+            FROM spot_health_runs shr
+            JOIN spots s ON s.id = shr.spot_id
+        ) recent_runs
+        WHERE run_number <= 5
+        ORDER BY spot_name, component, recorded_at DESC
+        "#,
+    )
+    .fetch_all(&state.db)
+    .await
+    .map_err(|e| {
+        tracing::error!("Database error fetching health history: {:?}", e);
+        (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "Could not load health history".to_string(),
+        )
+    })?;
+
+    let mut crags = sqlx::query_as::<_, (Uuid, String)>("SELECT id, name FROM spots ORDER BY name")
+        .fetch_all(&state.db)
+        .await
+        .map_err(|e| {
+            tracing::error!("Database error fetching spots for health: {:?}", e);
+            (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "Could not load crag list".to_string(),
+            )
+        })?
+        .into_iter()
+        .map(|(spot_id, spot_name)| SpotHealth {
+            spot_id,
+            spot_name,
+            weather_fetch: component_health(Vec::new()),
+            wetness_calculation: component_health(Vec::new()),
+        })
+        .collect::<Vec<_>>();
+
+    let indices = crags
+        .iter()
+        .enumerate()
+        .map(|(index, crag)| (crag.spot_id, index))
+        .collect::<std::collections::HashMap<_, _>>();
+    let mut grouped: std::collections::HashMap<(Uuid, String), Vec<HealthRun>> =
+        std::collections::HashMap::new();
+    for row in rows {
+        grouped
+            .entry((row.spot_id, row.component))
+            .or_default()
+            .push(HealthRun {
+                succeeded: row.succeeded,
+                recorded_at: row.recorded_at,
+                error: row.error,
+            });
+    }
+    for ((spot_id, component), runs) in grouped {
+        if let Some(index) = indices.get(&spot_id) {
+            let health = component_health(runs);
+            match component.as_str() {
+                "weather_fetch" => crags[*index].weather_fetch = health,
+                "wetness_calculation" => crags[*index].wetness_calculation = health,
+                _ => {}
+            }
+        }
+    }
+
+    let health_path = std::env::var_os("CLIMBCOMPARE_HEALTH_LOG")
+        .map(std::path::PathBuf::from)
+        .unwrap_or_else(|| std::path::PathBuf::from("../compare_data/health/collect-runs.tsv"));
+    let climbcompare_fetch = read_climbcompare_health(&health_path)?;
+
+    Ok(Json(AdminHealth {
+        climbcompare_fetch,
+        crags,
+    }))
 }
 
 pub async fn delete_report_handler(

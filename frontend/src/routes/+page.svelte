@@ -145,7 +145,7 @@
 				</div>
 			</div>
 
-			<div class="h-[460px] p-4">
+			<div class="p-4">
 				<SpotMap timestamp={mapTimestampISO} />
 			</div>
 

@@ -40,22 +40,23 @@ node --version  # Should show v18+ or v20+
 npm --version
 ```
 
-### 3. PostgreSQL with PostGIS and TimescaleDB
+### 3. PostgreSQL with PostGIS
 
 **Option A: Using Docker (Recommended for development)**
 ```bash
 # Install Docker Desktop for Windows: https://www.docker.com/products/docker-desktop
 
-# Run PostgreSQL with PostGIS and TimescaleDB
+# Run PostgreSQL with PostGIS
 docker run -d \
   --name blocweather-postgres \
   -e POSTGRES_USER=blocweather \
   -e POSTGRES_PASSWORD=blocweather \
   -e POSTGRES_DB=blocweather \
   -p 5432:5432 \
-  timescale/timescaledb-ha:pg16-latest
+  -v blocweather-pgdata:/var/lib/postgresql/data \
+  postgis/postgis:16-3.5
 
-# Connect to install PostGIS
+# Enable PostGIS in the database
 docker exec -it blocweather-postgres psql -U blocweather -d blocweather -c "CREATE EXTENSION IF NOT EXISTS postgis;"
 ```
 
@@ -128,6 +129,25 @@ Visit:
 - Backend API: http://localhost:3000
 - Health check: http://localhost:3000/health
 
+### Local Insights setup
+
+The Insights page uses the same local PostgreSQL database as BlocWeather. `sqlx migrate run` applies the report-viewer migration along with the rest of the schema. Set a private `JWT_SECRET` in `backend/.env` before starting the backend (for example, generate one with `openssl rand -hex 32`).
+
+After both servers are running, open a new terminal at the repository root:
+
+1. Create your local admin login with `cd backend && cargo run --example create_admin -- <username> <password>`, then sign in at http://localhost:5173/admin.
+2. In **Report access**, create an individual read-only account. That account can sign in at http://localhost:5173/insights and cannot use admin APIs.
+3. To display ClimbCompare analysis locally, set it up and generate a report:
+
+   ```bash
+   # Requires Python 3.11+ and uv
+   bash deploy/setup-climbcompare.sh
+   ./deploy/run-climbcompare.sh collect
+   ./deploy/run-climbcompare.sh report
+   ```
+
+   The Insights page reads `compare_data/report.html`. Cron is only needed if you want automatic local updates.
+
 ## 📁 Project Structure
 
 ```
@@ -199,6 +219,34 @@ chmod 600 ~/.config/climbcompare.env
 ```
 
 The first setup requires `python3-venv` and `cron` (`sudo apt install python3-venv cron && sudo systemctl enable --now cron` on an existing server). Subsequent runs of `deploy.sh` install or update only BlocWeather's marked cron block, preserving unrelated crontab entries. If you already installed the old standalone ClimbCompare cron entries, remove them to avoid duplicate collection. Set `CONDICASTER_API_KEY` in the config file if CondiCaster collection is enabled. The report is written to `/opt/blocweather/compare_data/report.html`; the database is `/opt/blocweather/compare_data/climbcompare.sqlite`. Manual runs stream output and append logs under `/opt/blocweather/compare_data/logs/`; cron runs remain quiet unless they fail.
+
+### Protected insights
+
+The `/insights` section provides read-only access to user condition reports (including CSV export) and the latest interactive ClimbCompare analysis. Its credentials are separate from admin credentials and cannot access the admin API. An admin can create and revoke individual report-viewer accounts under **Admin → Report access**. Revoking an account immediately invalidates its active session. Ensure the backend environment (`/opt/blocweather/.env` in deployment) has a unique `JWT_SECRET`; the backend no longer falls back to a public default.
+
+The ClimbCompare visualization displays the generated `/opt/blocweather/compare_data/report.html` file. It becomes available after the scheduled report job has generated it. The backend reads `../compare_data/report.html` relative to its working directory by default; set `CLIMBCOMPARE_REPORT_PATH` in the backend environment to override it.
+
+### Admin pipeline health
+
+The Admin **Health** tab shows the last five ClimbCompare collection runs and, for every BlocWeather crag, recent weather-fetch and wetness-calculation results. Green means no recent failures; yellow means at least one of the latest five runs failed; red means the latest three runs failed consecutively. Gray means there is no recorded history yet. BlocWeather run history is stored in PostgreSQL; ClimbCompare collection history is stored in `compare_data/health/collect-runs.tsv`. Run the deployment script (which applies migration `007_health_runs.sql`) or apply that migration manually before using the dashboard. On local development, `sqlx migrate run` applies it.
+
+### Admin exports and location import
+
+- **Reports → Export CSV** downloads the user reports, including comments and calculated saturation.
+- **Spots → Export locations JSON** downloads countries, regions, and crags with their IDs and relationships.
+- **Spots → Weather CSV** on each crag row downloads that crag's weather history and corresponding wetness calculations.
+
+To merge a locations JSON export into a local database, first apply all BlocWeather migrations to that database and enable PostGIS. Copy the downloaded JSON into the local repository, then from its root run:
+
+```bash
+DATABASE_URL='postgresql://blocweather:your_password@localhost:5432/blocweather' \
+  python3 deploy/import-locations.py blocweather-location-data.json --dry-run
+
+DATABASE_URL='postgresql://blocweather:your_password@localhost:5432/blocweather' \
+  python3 deploy/import-locations.py blocweather-location-data.json
+```
+
+The importer preserves IDs and relationships, upserts matching IDs in one transaction, and leaves destination-only records untouched. It does not import weather history or user reports; use their CSV exports separately.
 
 ## 🤝 Contributing
 

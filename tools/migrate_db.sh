@@ -1,0 +1,1 @@
+DATABASE_URL='your-local-postgres-url' python3 deploy/import-locations.py blocweather-location-data.json

@@ -35,6 +35,11 @@
 					Always assess conditions yourself before climbing.
 					Never climb on wet sandstone — it damages the rock permanently.
 				</p>
+				<p class="text-center mt-2">
+					<a href="/insights" class="text-[10px] text-gray-300 hover:text-gray-500 focus:text-gray-600">Insights</a>
+					<span class="px-1 text-[10px] text-gray-300">·</span>
+					<a href="/admin" class="text-[10px] text-gray-300 hover:text-gray-500 focus:text-gray-600">Admin</a>
+				</p>
 			</div>
 		</footer>
 	</div>

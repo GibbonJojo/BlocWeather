@@ -8,6 +8,8 @@ repo="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 project="$repo/tools/climbcompare"
 data_dir="$repo/compare_data"
 log_dir="$data_dir/logs"
+health_dir="$data_dir/health"
+health_log="$health_dir/collect-runs.tsv"
 db="$data_dir/climbcompare.sqlite"
 env_file="${CLIMBCOMPARE_ENV:-$HOME/.config/climbcompare.env}"
 py="$project/.venv/bin/python"
@@ -22,12 +24,27 @@ if [[ -r "$env_file" ]]; then
     set +a
 fi
 
+mkdir -p "$data_dir" "$log_dir" "$health_dir"
+
+record_collect_health() {
+    [[ "$job" == "collect" ]] || return 0
+    local exit_code="$1"
+    local status="success"
+    [[ "$exit_code" -eq 0 ]] || status="failure"
+    {
+        flock -x 8
+        printf '%s\t%s\t%s\n' "$(date -u +%Y-%m-%dT%H:%M:%S.%NZ)" "$status" "$exit_code" >> "$health_log"
+        tail -n 100 "$health_log" > "$health_log.tmp"
+        mv -f "$health_log.tmp" "$health_log"
+    } 8>"$health_log.lock"
+}
+
 if [[ ! -x "$py" ]]; then
     echo "ClimbCompare environment missing; run: $repo/deploy/setup-climbcompare.sh" >&2
+    record_collect_health 69
     exit 69
 fi
 
-mkdir -p "$data_dir" "$log_dir"
 cd "$project" || exit 1
 
 case "$job" in
@@ -85,7 +102,7 @@ run() {
         else
             printf '%s\n' "$message" >> "$log"
         fi
-        exit 0
+        exit 75
     fi
     if [[ -t 1 ]]; then
         run 2>&1 | tee -a "$log"
@@ -97,6 +114,12 @@ run() {
     exit "$code"
 ) 9>"$log_dir/$job.lock"
 code=$?
+
+if [[ $code -eq 75 ]]; then
+    exit 0
+fi
+
+record_collect_health "$code"
 
 if [[ $code -ne 0 ]]; then
     echo "ClimbCompare $job failed with exit $code; see $log" >&2

@@ -18,6 +18,8 @@
 	let showForm = false;
 	let saving = false;
 	let formError = '';
+	let exportError = '';
+	let exportingLocations = false;
 
 	let form: CreateSpotData & { id?: string } = emptyForm();
 
@@ -96,6 +98,27 @@
 			alert('Delete failed.');
 		}
 	}
+
+	async function exportLocations() {
+		exportingLocations = true;
+		exportError = '';
+		try {
+			await api.adminDownloadLocations(token);
+		} catch {
+			exportError = 'Could not export countries, regions, and crags.';
+		} finally {
+			exportingLocations = false;
+		}
+	}
+
+	async function exportWeather(spot: AdminSpot) {
+		exportError = '';
+		try {
+			await api.adminDownloadSpotWeather(token, spot.id);
+		} catch {
+			exportError = `Could not export weather data for ${spot.name}.`;
+		}
+	}
 </script>
 
 <div class="space-y-4">
@@ -106,11 +129,21 @@
 	{:else}
 		<div class="flex justify-between items-center">
 			<span class="text-sm text-gray-500">{spots.length} spots</span>
-			<button on:click={startAdd}
-				class="px-3 py-1.5 bg-gray-900 text-white text-sm rounded-lg hover:bg-gray-700 transition-colors cursor-pointer">
-				+ Add spot
-			</button>
+			<div class="flex gap-2">
+				<button
+					on:click={exportLocations}
+					disabled={exportingLocations}
+					class="px-3 py-1.5 border border-gray-300 text-gray-700 text-sm rounded-lg hover:bg-gray-50 disabled:opacity-50"
+				>
+					{exportingLocations ? 'Exporting…' : 'Export locations JSON'}
+				</button>
+				<button on:click={startAdd}
+					class="px-3 py-1.5 bg-gray-900 text-white text-sm rounded-lg hover:bg-gray-700 transition-colors cursor-pointer">
+					+ Add spot
+				</button>
+			</div>
 		</div>
+		{#if exportError}<p class="text-sm text-red-600">{exportError}</p>{/if}
 
 		{#if showForm}
 			<div class="border border-gray-200 rounded-lg p-4 space-y-3 bg-gray-50">
@@ -199,6 +232,7 @@
 							<td class="py-2 pr-4 text-gray-500">{spot.rock_type ?? '—'}</td>
 							<td class="py-2 pr-4 text-gray-400 text-xs font-mono">{spot.slug}</td>
 								<td class="py-2 flex gap-2">
+								<button on:click={() => exportWeather(spot)} class="text-gray-600 hover:underline cursor-pointer text-xs">Weather CSV</button>
 								<button on:click={() => startEdit(spot)} class="text-blue-600 hover:underline cursor-pointer text-xs">Edit</button>
 								<button on:click={() => remove(spot.id, spot.name)} class="text-red-500 hover:underline cursor-pointer text-xs">Delete</button>
 							</td>

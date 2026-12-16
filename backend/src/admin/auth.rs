@@ -4,11 +4,24 @@ use jsonwebtoken::{decode, encode, DecodingKey, EncodingKey, Header, Validation}
 use serde::{Deserialize, Serialize};
 use sqlx::PgPool;
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Role {
+    Admin,
+    ReportViewer,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Claims {
     pub sub: String,      // Subject (user ID)
     pub username: String,
+    #[serde(default = "default_admin_role")]
+    pub role: Role,
     pub exp: i64,         // Expiration time
+}
+
+fn default_admin_role() -> Role {
+    Role::Admin
 }
 
 #[derive(Deserialize)]
@@ -24,7 +37,12 @@ pub struct LoginResponse {
 }
 
 /// Generate JWT token for authenticated user
-pub fn generate_token(user_id: &str, username: &str, secret: &str) -> Result<String, jsonwebtoken::errors::Error> {
+pub fn generate_token(
+    user_id: &str,
+    username: &str,
+    role: Role,
+    secret: &str,
+) -> Result<String, jsonwebtoken::errors::Error> {
     let expiration = Utc::now()
         .checked_add_signed(Duration::hours(24))
         .expect("valid timestamp")
@@ -33,6 +51,7 @@ pub fn generate_token(user_id: &str, username: &str, secret: &str) -> Result<Str
     let claims = Claims {
         sub: user_id.to_owned(),
         username: username.to_owned(),
+        role,
         exp: expiration,
     };
 
@@ -56,6 +75,13 @@ pub fn validate_token(token: &str, secret: &str) -> Result<Claims, jsonwebtoken:
 
 #[derive(sqlx::FromRow)]
 struct AdminUserRow {
+    id: uuid::Uuid,
+    username: String,
+    password_hash: String,
+}
+
+#[derive(sqlx::FromRow)]
+struct ReportViewerRow {
     id: uuid::Uuid,
     username: String,
     password_hash: String,
@@ -99,6 +125,54 @@ pub async fn verify_credentials(
         .ok(); // Ignore errors for last_login update
 
     Ok((user.id.to_string(), user.username))
+}
+
+pub async fn verify_report_viewer_credentials(
+    db: &PgPool,
+    username: &str,
+    password: &str,
+) -> Result<(String, String), (StatusCode, String)> {
+    let user = sqlx::query_as::<_, ReportViewerRow>(
+        "SELECT id, username, password_hash FROM report_viewer_users WHERE username = $1",
+    )
+    .bind(username)
+    .fetch_optional(db)
+    .await
+    .map_err(|e| {
+        tracing::error!("Database error while checking report viewer credentials: {:?}", e);
+        (StatusCode::INTERNAL_SERVER_ERROR, "Database error".to_string())
+    })?
+    .ok_or_else(|| (StatusCode::UNAUTHORIZED, "Invalid credentials".to_string()))?;
+
+    let parsed_hash = argon2::PasswordHash::new(&user.password_hash)
+        .map_err(|_| (StatusCode::INTERNAL_SERVER_ERROR, "Password hash error".to_string()))?;
+    argon2::PasswordVerifier::verify_password(
+        &argon2::Argon2::default(),
+        password.as_bytes(),
+        &parsed_hash,
+    )
+    .map_err(|_| (StatusCode::UNAUTHORIZED, "Invalid credentials".to_string()))?;
+
+    sqlx::query("UPDATE report_viewer_users SET last_login_at = NOW() WHERE id = $1")
+        .bind(user.id)
+        .execute(db)
+        .await
+        .map_err(|e| {
+            tracing::error!("Database error updating report viewer login: {:?}", e);
+            (StatusCode::INTERNAL_SERVER_ERROR, "Database error".to_string())
+        })?;
+
+    Ok((user.id.to_string(), user.username))
+}
+
+pub fn jwt_secret() -> Result<String, (StatusCode, String)> {
+    std::env::var("JWT_SECRET").map_err(|_| {
+        tracing::error!("JWT_SECRET is not configured");
+        (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "Authentication is not configured".to_string(),
+        )
+    })
 }
 
 /// Hash password using argon2

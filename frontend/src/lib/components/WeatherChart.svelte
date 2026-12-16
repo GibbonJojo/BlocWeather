@@ -61,6 +61,7 @@
 	// ── Chart refs ────────────────────────────────────────────────────────────
 	let canvas: HTMLCanvasElement;
 	let yAxisCanvas: HTMLCanvasElement;
+	let daylightCanvas: HTMLCanvasElement;
 	let scrollContainer: HTMLDivElement;
 	let chartInstance: any = null;
 	// ── Toggle handler ────────────────────────────────────────────────────────
@@ -128,6 +129,22 @@
 			const c = condMap.get(w.timestamp);
 			return c != null ? c.max_saturation * 100 : null;
 		});
+		const wetnessColors = weather.map(w => {
+			const condition = condMap.get(w.timestamp);
+			const localHour = new Date(w.timestamp).getHours();
+			if (localHour >= 22 || localHour < 8) return '#9ca3af';
+			if (!condition) return '#d1d5db';
+
+			const min = Math.max(0, condition.min_saturation);
+			const max = Math.max(0, condition.max_saturation);
+			if (min > 0) return '#dc2626';
+			if (max === 0) return '#43e447';
+			const boundedMax = Math.min(1, max);
+			const hue = boundedMax >= 0.75
+				? 60 * (1 - boundedMax) / 0.25
+				: 60 + 61 * Math.pow((0.75 - boundedMax) / 0.75, 0.95);
+			return `hsl(${hue} 74% 58%)`;
+		});
 
 		// Tick positions at midnight (for day-separator lines) and noon (for labels)
 		const midnightIndices = weather
@@ -192,6 +209,37 @@
 				ctx.textAlign = 'center';
 				ctx.fillText('now', xPos, top - 1);
 				ctx.restore();
+			}
+		};
+
+		const daylightWetnessPlugin = {
+			id: 'daylightWetness',
+			afterDraw(chart: any) {
+				if (!daylightCanvas || wetnessColors.length === 0) return;
+				const dpr = window.devicePixelRatio || 1;
+				const width = chart.width;
+				const height = 16;
+				daylightCanvas.width = Math.ceil(width * dpr);
+				daylightCanvas.height = Math.ceil(height * dpr);
+				daylightCanvas.style.width = `${width}px`;
+				daylightCanvas.style.height = `${height}px`;
+				const ctx = daylightCanvas.getContext('2d');
+				if (!ctx) return;
+				ctx.scale(dpr, dpr);
+				ctx.clearRect(0, 0, width, height);
+
+				const { x } = chart.scales;
+				if (!x) return;
+				const left = chart.chartArea.left;
+				const right = chart.chartArea.right;
+				const gradient = ctx.createLinearGradient(left, 0, right, 0);
+				for (let i = 0; i < wetnessColors.length; i++) {
+					const position = x.getPixelForValue(i);
+					const offset = right === left ? 0 : (position - left) / (right - left);
+					gradient.addColorStop(Math.max(0, Math.min(1, offset)), wetnessColors[i]);
+				}
+				ctx.fillStyle = gradient;
+				ctx.fillRect(left, 0, right - left, height);
 			}
 		};
 
@@ -402,7 +450,7 @@
 					},
 				},
 			},
-			plugins: [midnightLinesPlugin, nowLinePlugin, {
+			plugins: [midnightLinesPlugin, nowLinePlugin, daylightWetnessPlugin, {
 			id: 'yAxisOverlay',
 			afterDraw(chart: any) {
 				if (!yAxisCanvas || compact) return;
@@ -492,8 +540,26 @@
 	></canvas>
 	{/if}
 	<div bind:this={scrollContainer} class="overflow-x-auto rounded">
-		<div style="{minChartWidth ? `min-width: ${minChartWidth}px;` : ''} height: {compact ? 220 : 320}px;">
-			<canvas bind:this={canvas} style="width: 100%; height: 100%;"></canvas>
+		<div style="{minChartWidth ? `min-width: ${minChartWidth}px;` : ''}">
+			<div style="height: {compact ? 220 : 320}px;">
+				<canvas bind:this={canvas} style="width: 100%; height: 100%;"></canvas>
+			</div>
+			<div
+				role="img"
+				aria-label="Rock wetness outlook. Red indicates wet even in the sunny scenario; green indicates dry in both scenarios. 22:00 to 08:00 is shaded gray."
+			>
+				<canvas bind:this={daylightCanvas} class="block" aria-hidden="true"></canvas>
+			</div>
+			<div class="flex items-center justify-between gap-3 pt-1 text-[10px] text-gray-500">
+				<span>Rock wetness outlook</span>
+				<span class="flex items-center gap-1.5">
+					<span>Wetter</span>
+					<span class="h-2 w-20 rounded-sm" style="background: linear-gradient(to right, #dc2626 0%, #facc15 25%, hsl(83 74% 58%) 50%, hsl(102 74% 58%) 75%, #43e447 100%);"></span>
+					<span>Drier</span>
+					<span class="ml-2 h-2 w-3 rounded-sm bg-gray-400"></span>
+					<span>22:00–08:00</span>
+				</span>
+			</div>
 		</div>
 	</div>
 </div>

@@ -110,9 +110,22 @@ async fn main() {
         .route("/subregions/:subregion_id", put(admin::update_subregion_handler).delete(admin::delete_subregion_handler))
         .route("/reports", get(admin::list_reports_handler))
         .route("/reports/:report_id", delete(admin::delete_report_handler))
+        .route("/health", get(admin::admin_health_handler))
+        .route("/exports/locations.json", get(admin::export_locations_handler))
+        .route("/report-viewers", get(admin::list_report_viewers_handler).post(admin::create_report_viewer_handler))
+        .route("/report-viewers/:viewer_id", delete(admin::delete_report_viewer_handler))
+        .route("/spots/:spot_id/weather.csv", get(admin::export_spot_weather_handler))
         .route("/suggestions", get(admin::list_suggestions_handler).delete(admin::delete_all_suggestions_handler))
         .route("/suggestions/:suggestion_id", delete(admin::delete_suggestion_handler))
         .layer(middleware::from_fn(admin::auth_middleware));
+
+    let insights_routes = Router::new()
+        .route("/reports", get(admin::list_reports_handler))
+        .route("/climbcompare/report", get(admin::climbcompare_report_handler))
+        .layer(middleware::from_fn_with_state(
+            state.clone(),
+            admin::report_viewer_auth_middleware,
+        ));
 
     // Build public routes
     let public_routes = Router::new()
@@ -130,6 +143,7 @@ async fn main() {
         .route("/api/v1/search", get(search_handler))
         .route("/api/v1/suggestions", post(admin::submit_suggestion_handler))
         .route("/api/v1/admin/login", post(admin::login_handler))
+        .route("/api/v1/insights/login", post(admin::report_viewer_login_handler))
         .route("/api/v1/data/:country", get(data_country_handler))
         .route("/api/v1/data/:country/:region", get(data_region_handler))
         .route("/api/v1/data/:country/:region/:spot", get(data_spot_handler))
@@ -139,6 +153,7 @@ async fn main() {
     // Combine routes
     let app = public_routes
         .nest("/api/v1/admin", admin_routes)
+        .nest("/api/v1/insights", insights_routes)
         .with_state(state)
         .layer(CorsLayer::permissive());
 
@@ -543,8 +558,11 @@ struct MapSpot {
     saturation: Option<f32>,
     classification: Option<String>,
     country_slug: String,
+    country_name: String,
     region_slug: String,
+    region_name: String,
     spot_slug: String,
+    climbing_types: Vec<String>,
 }
 
 async fn get_map_spots_handler(
@@ -560,8 +578,11 @@ async fn get_map_spots_handler(
         min_saturation: Option<f32>,
         max_saturation: Option<f32>,
         country_slug: String,
+        country_name: String,
         region_slug: String,
+        region_name: String,
         spot_slug: String,
+        climbing_types: Vec<String>,
     }
 
     let ts = bounds.timestamp.unwrap_or_else(Utc::now);
@@ -576,8 +597,11 @@ async fn get_map_spots_handler(
             cc.min_saturation,
             cc.max_saturation,
             c.slug as country_slug,
+            c.name as country_name,
             COALESCE(sr.slug, '-') as region_slug,
-            s.slug as spot_slug
+            COALESCE(sr.name, 'No region') as region_name,
+            s.slug as spot_slug,
+            s.climbing_types
         FROM spots s
         LEFT JOIN countries c ON c.id = s.country_id
         LEFT JOIN subregions sr ON sr.id = s.subregion_id
@@ -621,8 +645,11 @@ async fn get_map_spots_handler(
                 saturation: row.max_saturation,
                 classification,
                 country_slug: row.country_slug,
+                country_name: row.country_name,
                 region_slug: row.region_slug,
+                region_name: row.region_name,
                 spot_slug: row.spot_slug,
+                climbing_types: row.climbing_types,
             }
         })
         .collect();
