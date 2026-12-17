@@ -74,6 +74,10 @@
 		return run.succeeded ? 'bg-green-500' : 'bg-red-500';
 	}
 
+	function failedRuns(component: ComponentHealth): HealthRun[] {
+		return component.runs.filter(run => !run.succeeded);
+	}
+
 	function formatDate(timestamp: string): string {
 		return new Date(timestamp).toLocaleString();
 	}
@@ -221,6 +225,21 @@
 											<span class="text-xs text-gray-400">No history</span>
 										{/if}
 									</div>
+									{#if failedRuns(component).length > 0}
+										<details class="mt-2 text-xs" open>
+											<summary class="cursor-pointer font-medium text-red-700">
+												Diagnostics ({failedRuns(component).length} failed {failedRuns(component).length === 1 ? 'run' : 'runs'})
+											</summary>
+											<ul class="mt-1 space-y-2 pl-4 text-gray-700">
+												{#each failedRuns(component) as run}
+													<li class="list-disc">
+														<p class="font-medium text-gray-500">{formatDate(run.recorded_at)}</p>
+														<p class="whitespace-pre-wrap break-words">{run.error || 'No error message was recorded.'}</p>
+													</li>
+												{/each}
+											</ul>
+										</details>
+									{/if}
 								</td>
 							{/each}
 						</tr>
