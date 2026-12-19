@@ -4,6 +4,7 @@
 	import type { AdminReport } from '$lib/api/client';
 
 	type Tab = 'reports' | 'climbcompare';
+	type ClimbCompareView = 'latest' | 'history';
 
 	let token = '';
 	let username = '';
@@ -16,9 +17,10 @@
 	let reports: AdminReport[] = [];
 	let reportsLoading = false;
 	let reportsError = '';
-	let climbCompareHtml = '';
-	let climbCompareLoading = false;
-	let climbCompareError = '';
+	let climbCompareView: ClimbCompareView = 'latest';
+	let climbCompareHtml: Record<ClimbCompareView, string> = { latest: '', history: '' };
+	let climbCompareLoading: Record<ClimbCompareView, boolean> = { latest: false, history: false };
+	let climbCompareError: Record<ClimbCompareView, string> = { latest: '', history: '' };
 
 	onMount(() => {
 		const adminToken = localStorage.getItem('admin_token');
@@ -63,7 +65,9 @@
 		username = '';
 		adminSession = false;
 		reports = [];
-		climbCompareHtml = '';
+		climbCompareHtml = { latest: '', history: '' };
+		climbCompareLoading = { latest: false, history: false };
+		climbCompareError = { latest: '', history: '' };
 		localStorage.removeItem('report_viewer_token');
 		localStorage.removeItem('report_viewer_username');
 	}
@@ -80,19 +84,23 @@
 		}
 	}
 
-	async function openClimbCompare() {
+	async function openClimbCompare(view: ClimbCompareView = 'latest') {
 		activeTab = 'climbcompare';
-		if (climbCompareHtml || climbCompareLoading) return;
-		climbCompareLoading = true;
-		climbCompareError = '';
+		climbCompareView = view;
+		if (climbCompareHtml[view] || climbCompareLoading[view]) return;
+		climbCompareLoading[view] = true;
+		climbCompareError[view] = '';
 		try {
-			climbCompareHtml = await api.insightsClimbCompareReport(token);
+			climbCompareHtml[view] = view === 'latest'
+				? await api.insightsClimbCompareReport(token)
+				: await api.insightsClimbCompareHistoryReport(token);
 		} catch (e) {
-			climbCompareError = e instanceof Error && e.message.includes('404')
-				? 'The ClimbCompare report has not been generated yet.'
-				: 'Could not load the ClimbCompare report.';
+			const name = view === 'latest' ? 'ClimbCompare report' : 'ClimbCompare history report';
+			climbCompareError[view] = e instanceof Error && e.message.includes('404')
+				? `The ${name} has not been generated yet.`
+				: `Could not load the ${name}.`;
 		} finally {
-			climbCompareLoading = false;
+			climbCompareLoading[view] = false;
 		}
 	}
 
@@ -193,7 +201,7 @@
 				User reports
 			</button>
 			<button
-				on:click={openClimbCompare}
+				on:click={() => openClimbCompare('latest')}
 				class="px-4 py-2 text-sm font-medium {activeTab === 'climbcompare' ? 'border-b-2 border-gray-900 text-gray-900' : 'text-gray-500'}"
 			>
 				ClimbCompare analysis
@@ -254,16 +262,30 @@
 		{:else}
 			<section class="space-y-3">
 				<p class="text-sm text-gray-500">
-					Interactive analysis from the latest scheduled ClimbCompare report.
+					Interactive analysis from ClimbCompare forecast snapshots.
 				</p>
-				{#if climbCompareLoading}
+				<div class="flex gap-2">
+					<button
+						on:click={() => openClimbCompare('latest')}
+						class="px-3 py-2 text-sm rounded-lg {climbCompareView === 'latest' ? 'bg-gray-900 text-white' : 'border border-gray-300 hover:bg-gray-100'}"
+					>
+						Latest snapshot
+					</button>
+					<button
+						on:click={() => openClimbCompare('history')}
+						class="px-3 py-2 text-sm rounded-lg {climbCompareView === 'history' ? 'bg-gray-900 text-white' : 'border border-gray-300 hover:bg-gray-100'}"
+					>
+						Full history
+					</button>
+				</div>
+				{#if climbCompareLoading[climbCompareView]}
 					<p class="text-sm text-gray-400">Loading analysis…</p>
-				{:else if climbCompareError}
-					<p class="text-sm text-amber-700">{climbCompareError}</p>
-				{:else if climbCompareHtml}
+				{:else if climbCompareError[climbCompareView]}
+					<p class="text-sm text-amber-700">{climbCompareError[climbCompareView]}</p>
+				{:else if climbCompareHtml[climbCompareView]}
 					<iframe
-						title="ClimbCompare analysis"
-						srcdoc={climbCompareHtml}
+						title={climbCompareView === 'latest' ? 'Latest ClimbCompare analysis' : 'ClimbCompare history analysis'}
+						srcdoc={climbCompareHtml[climbCompareView]}
 						sandbox="allow-scripts"
 						class="w-full min-h-[80vh] border border-gray-200 rounded-lg bg-white"
 					/>

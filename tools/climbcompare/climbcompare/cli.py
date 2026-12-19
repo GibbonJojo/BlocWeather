@@ -211,6 +211,25 @@ def cmd_report(args, db: Database) -> int:
     return 0
 
 
+def cmd_history_report(args, db: Database) -> int:
+    try:
+        from climbcompare import report
+    except ImportError:
+        print("the HTML report needs plotly: uv pip install plotly (or pip install '.[viz]')", file=sys.stderr)
+        return 2
+    crags = _selected(args)
+    vintages = normalize.load_history_readings(db, crags)
+    if not vintages:
+        print("no forecast history stored yet, run `climbcompare snapshot` first", file=sys.stderr)
+        return 1
+    page = report.build_history_html(vintages, crags, daytime_only=not args.all_hours, cdn=args.cdn)
+    path = Path(args.html)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(page, encoding="utf-8")
+    print(f"wrote {path} ({path.stat().st_size / 1e6:.1f} MB)")
+    return 0
+
+
 def cmd_status(args, db: Database) -> int:
     now = datetime.now(UTC)
     print("snapshots:")
@@ -299,6 +318,17 @@ def build_parser() -> argparse.ArgumentParser:
     rep.add_argument("--all-hours", action="store_true", help="statistics over all hours (default: local 08-18)")
     rep.add_argument("--cdn", action="store_true", help="load plotly.js from a CDN instead of embedding it (smaller file)")
     rep.set_defaults(func=cmd_report)
+
+    hist_rep = sub.add_parser("history-report", help="write the full forecast-history HTML report (needs plotly)")
+    _add_crag_filters(hist_rep)
+    hist_rep.add_argument(
+        "--html",
+        default=str(DEFAULT_DB.parent / "history-report.html"),
+        help="output file (default: %(default)s)",
+    )
+    hist_rep.add_argument("--all-hours", action="store_true", help="include nights (default: local 08-18 only)")
+    hist_rep.add_argument("--cdn", action="store_true", help="load plotly.js from a CDN instead of embedding it")
+    hist_rep.set_defaults(func=cmd_history_report)
 
     status = sub.add_parser("status", help="show what has been collected")
     status.set_defaults(func=cmd_status)

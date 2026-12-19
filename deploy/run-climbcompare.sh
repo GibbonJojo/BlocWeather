@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Cron wrapper: run-climbcompare.sh <collect|condicaster|report|backup|status>
+# Cron wrapper: run-climbcompare.sh <collect|condicaster|report|history-report|backup|status>
 set -u
 export PYTHONUNBUFFERED=1
 
@@ -75,17 +75,21 @@ case "$job" in
     condicaster)
         cmd=("$py" -m climbcompare --db "$db" snapshot --source condicaster)
         ;;
-    report|backup|status)
+    report|history-report|backup|status)
         cmd=()
         ;;
     *)
-        echo "usage: $0 <collect|condicaster|report|backup|status>" >&2
+        echo "usage: $0 <collect|condicaster|report|history-report|backup|status>" >&2
         exit 64
         ;;
 esac
 
 log="$log_dir/$job-$(date -u +%Y-%m).log"
 run_output="$log_dir/.$job-run-$$.log"
+lock_file="$log_dir/$job.lock"
+if [[ "$job" == "report" || "$job" == "history-report" ]]; then
+    lock_file="$log_dir/reports.lock"
+fi
 if [[ -t 1 ]]; then
     echo "ClimbCompare output is also being saved to $log"
 fi
@@ -94,10 +98,27 @@ run() {
     echo "== $(date -u +%FT%TZ) $job start"
     case "$job" in
         report)
-            tmp="$data_dir/.report.html.tmp"
-            "$py" -m climbcompare --db "$db" report --cdn --html "$tmp" &&
-                mv -f "$tmp" "$data_dir/report.html"
-            code=$?
+            report_tmp="$data_dir/.report.html.tmp"
+            history_tmp="$data_dir/.history-report.html.tmp"
+            if "$py" -m climbcompare --db "$db" report --cdn --html "$report_tmp" &&
+                "$py" -m climbcompare --db "$db" history-report --cdn --html "$history_tmp"; then
+                mv -f "$report_tmp" "$data_dir/report.html" &&
+                    mv -f "$history_tmp" "$data_dir/history-report.html"
+                code=$?
+            else
+                code=$?
+                rm -f "$report_tmp" "$history_tmp"
+            fi
+            ;;
+        history-report)
+            tmp="$data_dir/.history-report.html.tmp"
+            if "$py" -m climbcompare --db "$db" history-report --cdn --html "$tmp"; then
+                mv -f "$tmp" "$data_dir/history-report.html"
+                code=$?
+            else
+                code=$?
+                rm -f "$tmp"
+            fi
             ;;
         backup)
             "$py" -m climbcompare --db "$db" backup --to "$data_dir/backups" --keep 14
@@ -135,7 +156,7 @@ run() {
         code=${PIPESTATUS[0]}
     fi
     exit "$code"
-) 9>"$log_dir/$job.lock"
+) 9>"$lock_file"
 code=$?
 
 if [[ $code -eq 75 ]]; then

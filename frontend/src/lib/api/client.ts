@@ -408,6 +408,15 @@ class ApiClient {
 		return response.text();
 	}
 
+	async insightsClimbCompareHistoryReport(token: string): Promise<string> {
+		const url = `${this.baseUrl}/insights/climbcompare/history-report`;
+		const response = await fetch(url, { headers: this.auth(token) });
+		if (!response.ok) {
+			throw new Error(`API error: ${response.status} ${response.statusText}`);
+		}
+		return response.text();
+	}
+
 	// Spots
 	async adminListSpots(token: string): Promise<AdminSpot[]> {
 		return this.request('/admin/spots', { headers: this.auth(token) });

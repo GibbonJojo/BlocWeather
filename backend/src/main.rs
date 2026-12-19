@@ -123,6 +123,7 @@ async fn main() {
     let insights_routes = Router::new()
         .route("/reports", get(admin::list_reports_handler))
         .route("/climbcompare/report", get(admin::climbcompare_report_handler))
+        .route("/climbcompare/history-report", get(admin::climbcompare_history_report_handler))
         .layer(middleware::from_fn_with_state(
             state.clone(),
             admin::report_viewer_auth_middleware,

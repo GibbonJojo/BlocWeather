@@ -123,6 +123,14 @@ class Database:
             (source, crag, kind),
         ).fetchall()
 
+    def snapshots_for(self, source: str, crag: str, kind: str) -> list[sqlite3.Row]:
+        """All stored snapshots of a kind, oldest first."""
+        return self.conn.execute(
+            "SELECT id, taken_at, target FROM snapshots"
+            " WHERE source = ? AND crag = ? AND kind = ? ORDER BY taken_at, id",
+            (source, crag, kind),
+        ).fetchall()
+
     def count_today(self, source: str, now: datetime) -> int:
         """Number of snapshots stored for `source` on the current UTC day."""
         day = utc_stamp(now)[:10]

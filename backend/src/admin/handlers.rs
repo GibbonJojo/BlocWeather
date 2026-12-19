@@ -942,15 +942,47 @@ pub async fn list_reports_handler(
 pub async fn climbcompare_report_handler(
     State(_state): State<AppState>,
 ) -> Result<Response, (StatusCode, String)> {
-    let path = std::env::var_os("CLIMBCOMPARE_REPORT_PATH")
+    read_climbcompare_report(climbcompare_report_path(false), "ClimbCompare report").await
+}
+
+pub async fn climbcompare_history_report_handler(
+    State(_state): State<AppState>,
+) -> Result<Response, (StatusCode, String)> {
+    read_climbcompare_report(climbcompare_report_path(true), "ClimbCompare history report").await
+}
+
+fn climbcompare_report_path(history: bool) -> std::path::PathBuf {
+    let variable = if history {
+        "CLIMBCOMPARE_HISTORY_REPORT_PATH"
+    } else {
+        "CLIMBCOMPARE_REPORT_PATH"
+    };
+    if let Some(path) = std::env::var_os(variable) {
+        return path.into();
+    }
+
+    let latest = std::env::var_os("CLIMBCOMPARE_REPORT_PATH")
         .map(std::path::PathBuf::from)
         .unwrap_or_else(|| std::path::PathBuf::from("../compare_data/report.html"));
+    if history {
+        latest
+            .parent()
+            .unwrap_or_else(|| std::path::Path::new("."))
+            .join("history-report.html")
+    } else {
+        latest
+    }
+}
 
+async fn read_climbcompare_report(
+    path: std::path::PathBuf,
+    report_name: &str,
+) -> Result<Response, (StatusCode, String)> {
     let report = tokio::fs::read_to_string(&path).await.map_err(|e| {
         if e.kind() == std::io::ErrorKind::NotFound {
             return (
                 StatusCode::NOT_FOUND,
-                "ClimbCompare report has not been generated yet".to_string(),
+                format!("{report_name} has not been generated yet"),
             );
         }
         tracing::error!("Failed to read ClimbCompare report at {:?}: {:?}", path, e);

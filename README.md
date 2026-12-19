@@ -146,7 +146,8 @@ After both servers are running, open a new terminal at the repository root:
    ./deploy/run-climbcompare.sh report
    ```
 
-   The Insights page reads `compare_data/report.html`. Cron is only needed if you want automatic local updates.
+   The Insights page provides both `compare_data/report.html` (latest snapshot) and
+   `compare_data/history-report.html` (all stored forecast history). Cron is only needed if you want automatic local updates.
 
 ## 📁 Project Structure
 
@@ -218,13 +219,15 @@ cp /opt/blocweather/deploy/climbcompare.env.example ~/.config/climbcompare.env
 chmod 600 ~/.config/climbcompare.env
 ```
 
-The first setup requires `python3-venv` and `cron` (`sudo apt install python3-venv cron && sudo systemctl enable --now cron` on an existing server). Subsequent runs of `deploy.sh` install or update only BlocWeather's marked cron block, preserving unrelated crontab entries. If you already installed the old standalone ClimbCompare cron entries, remove them to avoid duplicate collection. Set `CONDICASTER_API_KEY` in the config file if CondiCaster collection is enabled. The report is written to `/opt/blocweather/compare_data/report.html`; the database is `/opt/blocweather/compare_data/climbcompare.sqlite`. Manual runs stream output and append logs under `/opt/blocweather/compare_data/logs/`; cron runs remain quiet unless they fail.
+The first setup requires `python3-venv` and `cron` (`sudo apt install python3-venv cron && sudo systemctl enable --now cron` on an existing server). Subsequent runs of `deploy.sh` install or update only BlocWeather's marked cron block, preserving unrelated crontab entries. If you already installed the old standalone ClimbCompare cron entries, remove them to avoid duplicate collection. Set `CONDICASTER_API_KEY` in the config file if CondiCaster collection is enabled. The latest-snapshot report and full-history report are written to `/opt/blocweather/compare_data/report.html` and `/opt/blocweather/compare_data/history-report.html`; the database is `/opt/blocweather/compare_data/climbcompare.sqlite`. Manual runs stream output and append logs under `/opt/blocweather/compare_data/logs/`; cron runs remain quiet unless they fail.
+
+Both reports keep rock-dryness calls separate from overall condition ratings and show each service's rules for the shared climbable/not-climbable and Bad/Questionable/Decent/Good scales. The latest report compares the current calls; the history report shows every stored forecast vintage plus a de-duplicated view using the latest forecast issued before each valid hour ends. Its snapshot-date trends describe forecast outputs, not observed accuracy. SendTemps is shown as a temperature/humidity rating, not a rock-wetness forecast. Highset remains unavailable until its manually captured scores are approved and supplied.
 
 ### Protected insights
 
-The `/insights` section provides read-only access to user condition reports (including CSV export) and the latest interactive ClimbCompare analysis. Report-viewer credentials are separate from admin credentials and cannot access the admin API. An admin can create and revoke individual report-viewer accounts under **Admin → Report access**; revoking an account immediately invalidates its active session. An authenticated admin can also open Insights using their existing admin session. Ensure the backend environment (`/opt/blocweather/.env` in deployment) has a unique `JWT_SECRET`; the backend no longer falls back to a public default.
+The `/insights` section provides read-only access to user condition reports (including CSV export), the latest-snapshot ClimbCompare analysis, and a separate full-history analysis. Report-viewer credentials are separate from admin credentials and cannot access the admin API. An admin can create and revoke individual report-viewer accounts under **Admin → Report access**; revoking an account immediately invalidates its active session. An authenticated admin can also open Insights using their existing admin session. Ensure the backend environment (`/opt/blocweather/.env` in deployment) has a unique `JWT_SECRET`; the backend no longer falls back to a public default.
 
-The ClimbCompare visualization displays the generated `/opt/blocweather/compare_data/report.html` file. It becomes available after the scheduled report job has generated it. The backend reads `../compare_data/report.html` relative to its working directory by default; set `CLIMBCOMPARE_REPORT_PATH` in the backend environment to override it.
+The ClimbCompare visualization displays both generated report files. They become available after the scheduled report job has generated them. The backend reads `../compare_data/report.html` and the sibling `history-report.html` relative to its working directory by default; set `CLIMBCOMPARE_REPORT_PATH` or `CLIMBCOMPARE_HISTORY_REPORT_PATH` in the backend environment to override either path.
 
 ### Admin pipeline health
 

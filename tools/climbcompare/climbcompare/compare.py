@@ -13,24 +13,32 @@ climbing hours (08-18). Sections of the report:
 6. Accuracy against on-site observations (`climbcompare observe`), if any exist.
 7. Mean overall score of the scoring services (ClimbingWeather, Climbit, CondiCaster) by the
    BlocWeather rock state of the same hour: does their score react to modelled wetness?
+8. Service-specific climbability calls and Bad/Questionable/Decent/Good categories, pairwise agreement,
+   relative optimism and time to the first climbable call after rain.
+9. Service niches and reported input parameters.
 """
 
 from __future__ import annotations
 
 from collections import Counter, defaultdict
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import UTC, date, datetime, timedelta
 from functools import cache
 from itertools import combinations
 from zoneinfo import ZoneInfo
 
-from climbcompare.normalize import SOURCES, Reading, is_daytime
+from climbcompare.normalize import (
+    OTHER_RECOVERY_HOURS,
+    POROUS_RECOVERY_HOURS,
+    POROUS_ROCK,
+    SOURCES,
+    Reading,
+    is_daytime,
+    recovery_hours,
+)
 from climbcompare.registry import Crag
 
-RAIN_MM = 1.0  # rain within the recovery window that makes "dry" suspicious
-POROUS_ROCK = {"sandstone", "gritstone", "conglomerate"}
-POROUS_RECOVERY_HOURS = 24
-OTHER_RECOVERY_HOURS = 6
+RAIN_MM = 1.0  # precipitation threshold for rain-recovery checks and rain episodes
 
 Index = dict[tuple[str, datetime], dict[str, Reading]]
 
@@ -166,10 +174,6 @@ def contested(index: Index, crags: dict[str, Crag], daytime_only: bool = True) -
 # -- 5. rain recovery ---------------------------------------------------
 
 
-def recovery_hours(crag: Crag) -> int:
-    return POROUS_RECOVERY_HOURS if crag.rock in POROUS_ROCK else OTHER_RECOVERY_HOURS
-
-
 def rain_recovery(
     index: Index,
     crags: dict[str, Crag],
@@ -253,13 +257,374 @@ def score_by_reference_state(
     return {s: {state: (total / n, n) for state, (total, n) in cells.items()} for s, cells in sums.items()}
 
 
+def send_index_by_crag(
+    index: Index, crags: dict[str, Crag], start: date, days: int, daytime_only: bool = True
+) -> dict[str, tuple[float, int]]:
+    """{crag: (mean SendTemps-style index, hours)} over the requested period."""
+    end = start + timedelta(days=days)
+    sums: dict[str, list[float | int]] = defaultdict(lambda: [0.0, 0])
+    for crag, hour, by_source in _eligible(index, crags, daytime_only):
+        if not start <= local_date(crag, hour) < end:
+            continue
+        reading = by_source.get("blocweather")
+        if reading is None or reading.send_index is None:
+            continue
+        sums[crag.slug][0] += reading.send_index
+        sums[crag.slug][1] += 1
+    return {slug: (total / n, n) for slug, (total, n) in sums.items()}
+
+
+def _sendtemps_band(index: float) -> str:
+    if index < 90:
+        return "PRIME"
+    if index < 110:
+        return "GOOD"
+    if index < 130:
+        return "ACCEPTABLE"
+    return "GREASE"
+
+
+ASSESSMENT_SOURCES = ("climbit", "beta_rocks", "blocweather", "climbingweather", "condicaster", "sendtemps")
+CATEGORIES = ("Bad", "Questionable", "Decent", "Good")
+
+
+@dataclass(frozen=True)
+class Assessment:
+    climbable: bool | None
+    category: str | None
+    raw: str
+
+
+@dataclass
+class ClimbabilityPair:
+    a: str
+    b: str
+    hours: int
+    agree: float
+    a_share: float
+    b_share: float
+    category_hours: int
+    category_agree: float | None
+
+
+@dataclass
+class AssessmentCounts:
+    hours: int = 0
+    assessed: int = 0
+    climbable: int = 0
+    categories: Counter = field(default_factory=Counter)
+
+
+def _score_category(score: float | None) -> str | None:
+    if score is None:
+        return None
+    if score < 1.5:
+        return "Bad"
+    if score < 3:
+        return "Questionable"
+    if score < 4:
+        return "Decent"
+    return "Good"
+
+
+def _beta_categories(index: Index) -> dict[tuple[str, datetime], str]:
+    categories = {}
+    by_crag: dict[str, list[tuple[datetime, Reading]]] = defaultdict(list)
+    for (slug, hour), by_source in index.items():
+        reading = by_source.get("beta_rocks")
+        if reading is not None:
+            by_crag[slug].append((hour, reading))
+
+    for readings in by_crag.values():
+        readings.sort(key=lambda item: item[0])
+        endpoints = []
+        for hour, reading in readings:
+            label = (reading.source_label or "").strip().casefold()
+            if reading.state == "dry" or (reading.state == "damp" and label == "good"):
+                endpoints.append((hour, "dry"))
+            elif reading.state == "wet" or (reading.state == "damp" and label == "poor"):
+                endpoints.append((hour, "wet"))
+        for hour, reading in readings:
+            if reading.state == "dry":
+                categories[(reading.crag, hour)] = "Good"
+            elif reading.state == "wet":
+                categories[(reading.crag, hour)] = "Bad"
+            elif (reading.source_label or "").strip().casefold() == "good":
+                categories[(reading.crag, hour)] = "Good"
+            elif (reading.source_label or "").strip().casefold() == "poor":
+                categories[(reading.crag, hour)] = "Bad"
+            else:
+                distances = [
+                    (abs((other_hour - hour).total_seconds()), state)
+                    for other_hour, state in endpoints
+                    if other_hour != hour
+                ]
+                nearest_distance = min((distance for distance, _ in distances), default=None)
+                nearest_states = {
+                    state for distance, state in distances if distance == nearest_distance
+                }
+                # Fair between dry and wet resolves toward the nearer endpoint; ties are conservative.
+                categories[(reading.crag, hour)] = "Decent" if nearest_states == {"dry"} else "Questionable"
+    return categories
+
+
+def assessments(index: Index) -> dict[tuple[str, datetime], dict[str, Assessment]]:
+    """Normalize each source's service-specific call without conflating its underlying metric."""
+    out: dict[tuple[str, datetime], dict[str, Assessment]] = defaultdict(dict)
+    beta_categories = _beta_categories(index)
+
+    for key, by_source in index.items():
+        for source, reading in by_source.items():
+            if source == "climbit":
+                raw = f"score {reading.score:.1f}/5" if reading.score is not None else "score unavailable"
+                if reading.source_label:
+                    raw += f"; {reading.source_label}"
+                out[key][source] = Assessment(
+                    reading.score >= 3 if reading.score is not None else None,
+                    _score_category(reading.score),
+                    raw,
+                )
+            elif source == "condicaster":
+                out[key][source] = Assessment(
+                    reading.score >= 3 if reading.score is not None else None,
+                    _score_category(reading.score),
+                    f"score {reading.score:.1f}/5" if reading.score is not None else "score unavailable",
+                )
+            elif source == "beta_rocks":
+                out[key][source] = Assessment(
+                    reading.dry,
+                    beta_categories.get(key),
+                    f"{reading.state}; label {reading.source_label or 'unavailable'}",
+                )
+            elif source == "blocweather":
+                low, high = reading.wetness_min, reading.wetness_max
+                if low is not None and high is not None:
+                    climbable = low <= 0 and high <= 0.50
+                    if low > 0 or high > 0.75:
+                        category = "Bad"
+                    elif high > 0.50:
+                        category = "Questionable"
+                    elif high >= 0.15:
+                        category = "Decent"
+                    else:
+                        category = "Good"
+                    mean = (low + high) / 2
+                    raw = f"wetness {low * 100:.0f}-{high * 100:.0f}% (mean {mean * 100:.0f}%)"
+                else:
+                    climbable, category, raw = None, None, "wetness range unavailable"
+                out[key][source] = Assessment(climbable, category, raw)
+                if reading.send_index is not None:
+                    index_value = reading.send_index
+                    category = (
+                        "Good" if index_value < 90 else "Decent" if index_value < 110
+                        else "Questionable" if index_value < 130 else "Bad"
+                    )
+                    out[key]["sendtemps"] = Assessment(
+                        index_value <= 129,
+                        category,
+                        f"temperature/humidity index {index_value:.1f}",
+                    )
+            elif source == "climbingweather":
+                label = (reading.source_label or "").strip().casefold()
+                category = {
+                    "prime": "Good",
+                    "good": "Good",
+                    "fair": "Decent",
+                    "iffy": "Questionable",
+                    "skip": "Bad",
+                }.get(label)
+                out[key][source] = Assessment(
+                    label in {"prime", "good", "fair"} if category is not None else None,
+                    category,
+                    f"label {reading.source_label}" if reading.source_label else "label unavailable",
+                )
+
+    return out
+
+
+def climbability_agreement(
+    calls: dict[tuple[str, datetime], dict[str, Assessment]],
+    crags: dict[str, Crag],
+    start: date,
+    days: int,
+    daytime_only: bool = True,
+) -> list[ClimbabilityPair]:
+    stats = []
+    end = start + timedelta(days=days)
+    for a, b in combinations(ASSESSMENT_SOURCES, 2):
+        n = same = a_yes = b_yes = 0
+        n_category = same_category = 0
+        for (slug, hour), by_source in calls.items():
+            crag = crags.get(slug)
+            if (
+                crag is None
+                or not start <= local_date(crag, hour) < end
+                or (daytime_only and not is_daytime(crag, hour))
+            ):
+                continue
+            ca, cb = by_source.get(a), by_source.get(b)
+            if ca is None or cb is None:
+                continue
+            if ca.category is not None and cb.category is not None:
+                n_category += 1
+                same_category += ca.category == cb.category
+            if ca.climbable is not None and cb.climbable is not None:
+                n += 1
+                same += ca.climbable == cb.climbable
+                a_yes += ca.climbable
+                b_yes += cb.climbable
+        if n:
+            stats.append(
+                ClimbabilityPair(
+                    a,
+                    b,
+                    n,
+                    same / n,
+                    a_yes / n,
+                    b_yes / n,
+                    n_category,
+                    same_category / n_category if n_category else None,
+                )
+            )
+    return stats
+
+
+def rain_to_climbable(
+    calls: dict[tuple[str, datetime], dict[str, Assessment]],
+    crags: dict[str, Crag],
+    precipitation: dict[str, dict[datetime, float]],
+    start: date,
+    days: int,
+    daytime_only: bool = True,
+) -> dict[str, tuple[int, int, float | None]]:
+    """Per service: (rain events with coverage, recovered events, mean hours to first climbable call)."""
+    end = start + timedelta(days=days)
+    events: dict[str, list[tuple[datetime, datetime]]] = {}
+    for slug, hours in precipitation.items():
+        crag = crags.get(slug)
+        if crag is None:
+            continue
+        rainy = sorted(hour for hour, amount in hours.items() if amount > 0)
+        groups: list[list[datetime]] = []
+        for hour in rainy:
+            if groups and hour - groups[-1][-1] == timedelta(hours=1):
+                groups[-1].append(hour)
+            else:
+                groups.append([hour])
+        events[slug] = [
+            (group[0], group[-1])
+            for group in groups
+            if sum(hours[hour] for hour in group) >= RAIN_MM
+        ]
+
+    lags: dict[str, list[float]] = defaultdict(list)
+    covered: Counter = Counter()
+    all_events = sorted((slug, first, last) for slug, group in events.items() for first, last in group)
+    for slug, first_rain, last_rain in all_events:
+        crag = crags[slug]
+        if not start <= local_date(crag, first_rain) < end:
+            continue
+        next_event = min(
+            (first for other_slug, first, _ in all_events if other_slug == slug and first > last_rain),
+            default=None,
+        )
+        limit = next_event or datetime.max.replace(tzinfo=UTC)
+        after = sorted(
+            (hour, by_source)
+            for (call_slug, hour), by_source in calls.items()
+            if call_slug == slug
+            and hour > last_rain
+            and hour < limit
+            and (not daytime_only or is_daytime(crag, hour))
+        )
+        for source in ASSESSMENT_SOURCES:
+            source_calls = [
+                (hour, by_source[source].climbable)
+                for hour, by_source in after
+                if source in by_source and by_source[source].climbable is not None
+            ]
+            if not source_calls:
+                continue
+            covered[source] += 1
+            first_yes = next((hour for hour, climbable in source_calls if climbable), None)
+            if first_yes is not None:
+                lags[source].append((first_yes - last_rain).total_seconds() / 3600)
+
+    return {
+        source: (
+            covered[source],
+            len(lags[source]),
+            sum(lags[source]) / len(lags[source]) if lags[source] else None,
+        )
+        for source in ASSESSMENT_SOURCES
+        if covered[source]
+    }
+
+
 # -- report --------------------------------------------------------------
 
-LABELS = {"blocweather": "bloc", "beta_rocks": "beta", "climbingweather": "cw", "climbit": "climbit", "condicaster": "cond", "eight_a": "8a"}
+LABELS = {
+    "blocweather": "bloc",
+    "beta_rocks": "beta",
+    "climbingweather": "cw",
+    "climbit": "climbit",
+    "condicaster": "condi",
+    "eight_a": "8a",
+    "sendtemps": "SendTemps",
+    "highset": "Highset",
+}
 
 
 def _pct(value: float | None) -> str:
     return "-" if value is None else f"{value * 100:.0f}%"
+
+
+def assessment_counts(
+    calls: dict[tuple[str, datetime], dict[str, Assessment]],
+    crags: dict[str, Crag],
+    start: date,
+    days: int,
+    daytime_only: bool = True,
+) -> dict[str, AssessmentCounts]:
+    end = start + timedelta(days=days)
+    stats: dict[str, AssessmentCounts] = defaultdict(AssessmentCounts)
+    for (slug, hour), by_source in calls.items():
+        crag = crags.get(slug)
+        if (
+            crag is None
+            or not start <= local_date(crag, hour) < end
+            or (daytime_only and not is_daytime(crag, hour))
+        ):
+            continue
+        for source, call in by_source.items():
+            row = stats[source]
+            row.hours += 1
+            if call.climbable is not None:
+                row.assessed += 1
+                row.climbable += int(call.climbable)
+            if call.category is not None:
+                row.categories[call.category] += 1
+    return stats
+
+
+def service_context() -> tuple[list[str], list[str]]:
+    niches = [
+        "Climbit, CondiCaster and ClimbingWeather score general climbing conditions using weather factors. They are not direct rock-moisture forecasts; recent precipitation is considered, and their favorable scores are expected only when the moisture/rain inputs allow climbing.",
+        "beta.rocks predicts regional wetness with a conditions label, hourly flags and hourly/daily dry windows.",
+        "BlocWeather predicts rock saturation as best/worst cases (sun-exposed vs shaded conditions); its range is not a general climbing-quality score.",
+        "Highset separates dryness and conditions scores; dryness also affects its conditions score. Data unavailable pending owner approval for manual capture.",
+        "SendTemps uses temperature (°F) plus relative humidity and does not consider rock wetness; wet rock can still receive a favorable rating. The report derives this index from BlocWeather weather data.",
+    ]
+    parameters = [
+        "CondiCaster: recent precipitation, humidity, dew point, temperature, radiation, wind, terrain, air-mass state and snow cover.",
+        "Climbit: recent precipitation, temperature, humidity, wind speed, sunlight, shade, rock-drying conditions and rock type.",
+        "ClimbingWeather: rain today/yesterday, temperature, wind, dew point and rock type.",
+        "BlocWeather: worst case uses air temperature minus 2°C, lower-weighted wind, humidity and rock/dew-point difference; best case estimates rock temperature from air temperature, solar radiation and albedo, with wind, humidity and rock/dew-point difference.",
+        "Highset dryness: forest canopy, surface/deep rock layers, Penman-equation evaporation (sun, wind, humidity), leaf cover, terrain and aspect. Conditions: humidity, temperature, wind, dew-point margin and dryness score. Unavailable pending owner approval.",
+        "SendTemps: temperature (°F) + relative humidity.",
+        "beta.rocks: described as Open-Meteo forecasts plus sun/shade calculations; further details not specified.",
+    ]
+    return niches, parameters
 
 
 def format_report(
@@ -282,6 +647,7 @@ def format_report(
     out(f"Comparison of {len(by_slug)} crags, {hours_label}, days {start} .. {start + timedelta(days=days - 1)}")
     out("States: dry / damp / wet, derived per source (see climbcompare/normalize.py for the rules)")
     out("")
+    calls = assessments(index)
 
     out("1. Source coverage and state distribution")
     out(f"   {'source':<16}{'crags':>6}{'hours':>7}   dry  damp   wet")
@@ -376,6 +742,87 @@ def format_report(
                 out(f"   {source:<16}{cells}")
     else:
         out("   no overlapping scored hours")
+
+    send_indices = send_index_by_crag(index, by_slug, start, days, daytime_only)
+    if send_indices:
+        out("")
+        out(f"8. Mean SendTemps-style index from BlocWeather (temperature °F + relative humidity %, {days} days)")
+        out("   bands: <90 PRIME, 90-109 GOOD, 110-129 ACCEPTABLE, >=130 GREASE")
+        out(f"   {'crag':<30}{'index':>9}{'band':>14}{'hours':>8}")
+        for crag in crags:
+            if crag.slug in send_indices:
+                mean, hours = send_indices[crag.slug]
+                out(f"   {crag.name:<30}{mean:>9.1f}{_sendtemps_band(mean):>14}{hours:>8}")
+
+    out("")
+    out("9. Normalized calls and categories (higher category = better conditions)")
+    out("   Climbable: Climbit/CondiCaster score >=3; beta.rocks inside a dry window;")
+    out("   BlocWeather min wetness = 0 and max <=50%; ClimbingWeather Fair or better;")
+    out("   Highset dryness >=80; SendTemps index <=129. Unknown/missing data is not a no-call.")
+    out("   Climbit/CondiCaster score bands: 0-<1.5 Bad; 1.5-<3 Questionable; 3-<4 Decent; >=4 Good.")
+    out("   beta.rocks Good=Good, Poor=Bad; dry windows=Good; Fair/damp resolves to Decent near Good or Questionable near Poor (ties/default Questionable).")
+    out("   BlocWeather: Bad if min >0 or max >75%; Questionable if max >50%; Decent if max >=15%; else Good.")
+    out("   ClimbingWeather: Prime/Good=Good, Fair=Decent, Iffy=Questionable, Skip=Bad.")
+    out("   SendTemps: <90 Good, 90-109 Decent, 110-129 Questionable, >=130 Bad.")
+    out(f"   {'service':<16}{'hours':>7}{'known':>7}{'climbable':>12}{'Bad':>6}{'Questionable':>14}{'Decent':>8}{'Good':>6}")
+    counts = assessment_counts(calls, by_slug, start, days, daytime_only)
+    for source in ASSESSMENT_SOURCES:
+        row = counts.get(source)
+        if row is None:
+            continue
+        assessed = row.assessed
+        yes = row.climbable
+        categories = row.categories
+        out(
+            f"   {LABELS[source]:<16}{row.hours:>7}{assessed:>7}"
+            f"{_pct(yes / assessed if assessed else None):>12}"
+            + "".join(f"{categories[category]:>6}" for category in CATEGORIES)
+        )
+    out("   Highset: unavailable pending owner approval for manual score capture (dryness >=80; conditions 0-25/26-50/51-75/76-100).")
+    out("")
+
+    out("10. Agreement and relative optimism on climbable/not climbable")
+    out("    Same crag-hours only. Positive delta means the first service calls more hours climbable; this is relative, not accuracy.")
+    paired = climbability_agreement(calls, by_slug, start, days, daytime_only)
+    if paired:
+        out(f"    {'pair':<30}{'hours':>7}{'binary':>8}{'cat n':>7}{'4-cat':>8}{'a yes':>8}{'b yes':>8}{'delta':>8}")
+        for stat in paired:
+            out(
+                f"    {LABELS[stat.a] + ' / ' + LABELS[stat.b]:<30}{stat.hours:>7}"
+                f"{_pct(stat.agree):>8}{stat.category_hours:>7}{_pct(stat.category_agree):>8}"
+                f"{_pct(stat.a_share):>8}{_pct(stat.b_share):>8}"
+                f"{(stat.a_share - stat.b_share) * 100:>7.0f}pp"
+            )
+    else:
+        out("    no paired service calls yet")
+
+    out("")
+    out(f"11. Time from rain to first climbable call (contiguous hourly periods totaling >= {RAIN_MM:g} mm)")
+    out("    Uses BlocWeather precipitation as the shared rain reference; time is from the last rainy hour.")
+    lags = rain_to_climbable(calls, by_slug, precipitation, start, days, daytime_only)
+    if lags:
+        out(f"    {'service':<16}{'events covered':>16}{'recovered':>12}{'mean lag* (h)':>14}")
+        for source in ASSESSMENT_SOURCES:
+            if source not in lags:
+                continue
+            covered, recovered, mean = lags[source]
+            out(
+                f"    {LABELS[source]:<16}{covered:>16}{recovered:>12}"
+                f"{(f'{mean:.1f}' if mean is not None else '-'):>14}"
+            )
+        out("    * mean among events followed by a climbable call")
+    else:
+        out("    no qualifying rain events with forecast coverage after the rain")
+
+    niches, parameters = service_context()
+    out("")
+    out("12. What each service predicts")
+    for item in niches:
+        out(f"    - {item}")
+    out("")
+    out("    Reported parameters (not necessarily complete or independently verified):")
+    for item in parameters:
+        out(f"    - {item}")
     return "\n".join(lines)
 
 
@@ -385,11 +832,24 @@ def write_csv(path: str, readings: list[Reading], crags: list[Crag]) -> int:
     by_slug = {c.slug: c for c in crags}
     with open(path, "w", newline="") as fh:
         writer = csv.writer(fh)
-        writer.writerow(["crag", "group", "rock", "source", "hour_utc", "local_date", "local_hour", "state", "binary_only"])
+        writer.writerow(
+            ["crag", "group", "rock", "source", "hour_utc", "local_date", "local_hour", "state", "binary_only", "sendtemps_index"]
+        )
         for r in sorted(readings, key=lambda r: (r.crag, r.hour, r.source)):
             crag = by_slug[r.crag]
             local = r.hour.astimezone(_zone(crag.tz))
             writer.writerow(
-                [r.crag, crag.group, crag.rock, r.source, r.hour.strftime("%Y-%m-%dT%H:%MZ"), local.date(), local.hour, r.state, int(r.binary_only)]
+                [
+                    r.crag,
+                    crag.group,
+                    crag.rock,
+                    r.source,
+                    r.hour.strftime("%Y-%m-%dT%H:%MZ"),
+                    local.date(),
+                    local.hour,
+                    r.state,
+                    int(r.binary_only),
+                    "" if r.send_index is None else f"{r.send_index:.1f}",
+                ]
             )
     return len(readings)

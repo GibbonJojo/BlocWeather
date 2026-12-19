@@ -26,13 +26,33 @@ class NormalizeTest(unittest.TestCase):
         states = [r.state for r in normalize.blocweather_readings(ROCKTOWN, rows)]
         self.assertEqual(states, ["dry", "damp", "wet"])
 
+    def test_sendtemps_index_uses_fahrenheit_and_relative_humidity(self):
+        conditions = [
+            {"timestamp": "2026-12-14T15:00:00Z", "min_saturation": 0.0, "max_saturation": 0.2},
+            {"timestamp": "2026-12-14T16:00:00Z", "min_saturation": 0.0, "max_saturation": 0.2},
+        ]
+        weather = [
+            {"timestamp": "2026-12-14T15:00:00Z", "temperature_c": 10, "humidity_percent": 50},
+            {"timestamp": "2026-12-14T16:00:00Z", "temperature_c": 10, "humidity_percent": None},
+        ]
+
+        readings = normalize.blocweather_readings(ROCKTOWN, conditions, weather)
+
+        self.assertEqual(readings[0].state, "dry")
+        self.assertEqual((readings[0].wetness_min, readings[0].wetness_max), (0.0, 0.2))
+        self.assertEqual(readings[0].send_index, 100)
+        self.assertIsNone(readings[1].send_index)
+        self.assertIsNone(normalize.sendtemps_index(None, 50))
+
     def test_climbingweather_reads_moisture_factors_only(self):
         def hour(factors):
-            return {"time": 1797249600, "climb": {"factors": factors}}
+            return {"time": 1797249600, "climb": {"factors": factors, "label": "Fair"}}
 
         payload = {"forecast": {"hourly": {"data": [hour(["cold", "wind"]), hour(["sweatingRock"]), hour(["rain"])]}}}
-        states = [r.state for r in normalize.climbingweather_readings(ROCKTOWN, payload)]
+        readings = normalize.climbingweather_readings(ROCKTOWN, payload)
+        states = [r.state for r in readings]
         self.assertEqual(states, ["dry", "damp", "wet"])
+        self.assertEqual(readings[0].source_label, "Fair")
 
     def test_climbit_headline_and_rain_in_inches(self):
         def hour(headline, rain=0):
@@ -45,9 +65,27 @@ class NormalizeTest(unittest.TestCase):
         self.assertEqual([r.state for r in readings], ["dry", "damp", "wet", "wet"])
         self.assertEqual(readings[0].hour, datetime(2026, 12, 14, 10, tzinfo=UTC))  # 05:00 EST
 
+    def test_climbit_keeps_sandstone_wet_after_rain(self):
+        def hour(time, rain=0):
+            return {
+                "time": time,
+                "quantitativePrecipitation": rain,
+                "climbit": {"explanation": {"headline": "Weak sun"}},
+            }
+
+        payload = {"data": {"area": {"forecasts": {"hourlyForecast": [
+            hour("2026-12-14T05:00", rain=0.01),
+            hour("2026-12-14T06:00"),
+            hour("2026-12-15T04:00"),
+            hour("2026-12-15T05:00"),
+        ]}}}}
+        readings = normalize.climbit_readings(CRAGS["stone-fort"], payload)
+        self.assertEqual([reading.state for reading in readings], ["wet", "wet", "wet", "dry"])
+
     def test_beta_rocks_hourly_flags_then_dry_windows(self):
         flags = {"rain_now": False, "wet_rock_likely": False, "condensation_risk": True, "high_humidity": False}
         payload = {"data": {"conditions": {
+            "label": "fair",
             "hourly_conditions": [{"time": "2026-12-14T23:00", "flags": flags}],
             "dry_windows": [
                 {"start": "2026-12-15T09:00", "end": "2026-12-15T11:00:00.000Z", "hours": 2},
@@ -56,6 +94,7 @@ class NormalizeTest(unittest.TestCase):
         }}}
         readings = normalize.beta_rocks_readings(ROCKTOWN, payload)
         self.assertEqual(readings[0].state, "damp")
+        self.assertEqual(readings[0].source_label, "fair")
         self.assertFalse(readings[0].binary_only)
         later = {r.hour.astimezone(compare._zone(ROCKTOWN.tz)).hour: r.state for r in readings[1:]}
         self.assertEqual(later[9], "dry")
@@ -92,6 +131,30 @@ class CompareTest(unittest.TestCase):
         readings = normalize.load_readings(db, [ROCKTOWN])
         self.assertEqual([(r.hour.day, r.state) for r in readings], [(14, "wet"), (15, "dry")])
 
+    def test_history_loader_keeps_forecast_vintages_but_latest_loader_does_not(self):
+        db = Database(":memory:")
+
+        def payload(score):
+            return {
+                "data": [
+                    {"valid_at": "2026-12-14T10:00:00Z", "rain_mm": 0.0, "condiscore": 5.0},
+                    {"valid_at": "2026-12-14T15:00:00Z", "rain_mm": 0.0, "condiscore": score},
+                ]
+            }
+
+        db.add_snapshot("condicaster", "rocktown", "conditions_hourly", payload(4), NOW, target="2026-12-14")
+        db.add_snapshot(
+            "condicaster", "rocktown", "conditions_hourly", payload(1), NOW + timedelta(hours=1), target="2026-12-14"
+        )
+
+        latest = normalize.load_readings(db, [ROCKTOWN])
+        history = normalize.load_history_readings(db, [ROCKTOWN])
+
+        self.assertEqual([reading.score for reading in latest], [5, 1])
+        self.assertEqual([entry.reading.score for entry in history], [4, 1])
+        self.assertEqual([entry.reading.hour.hour for entry in history], [15, 15])
+        self.assertEqual(len({entry.snapshot_id for entry in history}), 2)
+
     def test_score_by_reference_state(self):
         readings = [
             reading("blocweather", "dry"),
@@ -101,6 +164,89 @@ class CompareTest(unittest.TestCase):
         ]
         result = compare.score_by_reference_state(compare.build_index(readings), CRAGS)
         self.assertEqual(result, {"climbit": {"dry": (4.0, 1), "wet": (1.0, 1)}})
+
+    def test_normalized_calls_keep_service_specific_thresholds(self):
+        readings = [
+            normalize.Reading(
+                "blocweather", "rocktown", SANDSTONE_DAY, "dry",
+                wetness_min=0.0, wetness_max=0.149, send_index=89,
+            ),
+            normalize.Reading(
+                "blocweather", "rocktown", SANDSTONE_DAY + timedelta(hours=1), "damp",
+                wetness_min=0.01, wetness_max=0.40, send_index=129,
+            ),
+            normalize.Reading("climbit", "rocktown", SANDSTONE_DAY, "dry", score=3.0),
+            normalize.Reading("condicaster", "rocktown", SANDSTONE_DAY, "dry", score=2.9),
+            normalize.Reading(
+                "climbingweather", "rocktown", SANDSTONE_DAY, "dry", source_label="Fair"
+            ),
+            normalize.Reading(
+                "climbingweather", "rocktown", SANDSTONE_DAY + timedelta(hours=1), "dry",
+                source_label="Iffy",
+            ),
+        ]
+        calls = compare.assessments(compare.build_index(readings))
+
+        self.assertEqual(calls[("rocktown", SANDSTONE_DAY)]["blocweather"].category, "Good")
+        self.assertTrue(calls[("rocktown", SANDSTONE_DAY)]["blocweather"].climbable)
+        self.assertEqual(calls[("rocktown", SANDSTONE_DAY)]["sendtemps"].category, "Good")
+        self.assertEqual(calls[("rocktown", SANDSTONE_DAY + timedelta(hours=1))]["blocweather"].category, "Bad")
+        self.assertFalse(calls[("rocktown", SANDSTONE_DAY + timedelta(hours=1))]["blocweather"].climbable)
+        self.assertEqual(calls[("rocktown", SANDSTONE_DAY + timedelta(hours=1))]["sendtemps"].category, "Questionable")
+        self.assertTrue(calls[("rocktown", SANDSTONE_DAY + timedelta(hours=1))]["sendtemps"].climbable)
+        self.assertEqual(calls[("rocktown", SANDSTONE_DAY)]["climbit"].category, "Decent")
+        self.assertTrue(calls[("rocktown", SANDSTONE_DAY)]["climbit"].climbable)
+        self.assertEqual(calls[("rocktown", SANDSTONE_DAY)]["condicaster"].category, "Questionable")
+        self.assertFalse(calls[("rocktown", SANDSTONE_DAY)]["condicaster"].climbable)
+        self.assertEqual(calls[("rocktown", SANDSTONE_DAY)]["climbingweather"].category, "Decent")
+        self.assertTrue(calls[("rocktown", SANDSTONE_DAY)]["climbingweather"].climbable)
+        self.assertFalse(calls[("rocktown", SANDSTONE_DAY + timedelta(hours=1))]["climbingweather"].climbable)
+        self.assertEqual(
+            calls[("rocktown", SANDSTONE_DAY + timedelta(hours=1))]["climbingweather"].category,
+            "Questionable",
+        )
+
+    def test_beta_fair_resolves_from_nearest_non_fair_hour(self):
+        hour = SANDSTONE_DAY
+        readings = [
+            reading("beta_rocks", "wet", hour),
+            reading("beta_rocks", "damp", hour + timedelta(hours=1)),
+            reading("beta_rocks", "damp", hour + timedelta(hours=2)),
+            reading("beta_rocks", "dry", hour + timedelta(hours=4)),
+            reading("beta_rocks", "damp", hour + timedelta(hours=5)),
+            reading("beta_rocks", "dry", hour + timedelta(hours=6)),
+        ]
+        calls = compare.assessments(compare.build_index(readings))
+
+        self.assertEqual(calls[("rocktown", hour + timedelta(hours=1))]["beta_rocks"].category, "Questionable")
+        self.assertEqual(calls[("rocktown", hour + timedelta(hours=2))]["beta_rocks"].category, "Questionable")
+        self.assertEqual(calls[("rocktown", hour + timedelta(hours=5))]["beta_rocks"].category, "Decent")
+
+    def test_climbability_agreement_and_rain_recovery_lag(self):
+        hour = SANDSTONE_DAY
+        crags = {"rocktown": ROCKTOWN}
+        calls = {
+            ("rocktown", hour + timedelta(hours=k)): {
+                "climbit": compare.Assessment(k >= 2, "Good" if k >= 2 else "Bad", "test"),
+                "sendtemps": compare.Assessment(k >= 3, "Good" if k >= 3 else "Bad", "test"),
+            }
+            for k in range(4)
+        }
+        agreement = compare.climbability_agreement(calls, crags, date(2026, 12, 14), 1)
+        pair = next(stat for stat in agreement if (stat.a, stat.b) == ("climbit", "sendtemps"))
+        self.assertEqual(pair.hours, 4)
+        self.assertEqual(pair.agree, 0.75)
+        self.assertEqual(pair.a_share, 0.5)
+        self.assertEqual(pair.b_share, 0.25)
+        self.assertEqual(pair.category_hours, 4)
+        self.assertEqual(pair.category_agree, 0.75)
+
+        precipitation = {
+            "rocktown": {hour: 0.6, hour + timedelta(hours=1): 0.4}
+        }
+        lags = compare.rain_to_climbable(calls, crags, precipitation, date(2026, 12, 14), 1)
+        self.assertEqual(lags["climbit"], (1, 1, 1.0))
+        self.assertEqual(lags["sendtemps"], (1, 1, 2.0))
     def test_pairwise_agreement_and_kappa(self):
         hours = [SANDSTONE_DAY + timedelta(hours=k) for k in range(4)]
         a = ["dry", "dry", "wet", "wet"]
@@ -157,6 +303,44 @@ class CompareTest(unittest.TestCase):
         report = compare.format_report(readings, crags, {}, db.observations(), date(2026, 12, 14), 1)
         self.assertIn("Rocktown", report)
         self.assertIn("no matching observations", report)
+        self.assertIn("Normalized calls and categories", report)
+        self.assertIn("Highset: unavailable pending owner approval", report)
+        self.assertIn("Time from rain to first climbable call", report)
+
+    def test_sendtemps_index_is_loaded_and_reported_separately_from_wetness(self):
+        import csv
+        from pathlib import Path
+        from tempfile import TemporaryDirectory
+
+        db = Database(":memory:")
+        timestamp = "2026-12-14T15:00:00Z"
+        db.add_snapshot(
+            "blocweather",
+            "rocktown",
+            "conditions",
+            [{"timestamp": timestamp, "min_saturation": 0.0, "max_saturation": 0.2}],
+            NOW,
+        )
+        db.add_snapshot(
+            "blocweather",
+            "rocktown",
+            "weather",
+            [{"timestamp": timestamp, "temperature_c": 10, "humidity_percent": 50}],
+            NOW,
+        )
+
+        readings = normalize.load_readings(db, [ROCKTOWN])
+        report = compare.format_report(readings, [ROCKTOWN], {}, db.observations(), date(2026, 12, 14), 1)
+
+        self.assertEqual([(r.state, r.send_index) for r in readings], [("dry", 100)])
+        self.assertIn("Mean SendTemps-style index", report)
+        self.assertIn("GOOD", report)
+        with TemporaryDirectory() as directory:
+            path = Path(directory) / "readings.csv"
+            compare.write_csv(str(path), readings, [ROCKTOWN])
+            with path.open(newline="") as stream:
+                csv_reading = next(csv.DictReader(stream))
+        self.assertEqual(csv_reading["sendtemps_index"], "100.0")
 
 
 if __name__ == "__main__":
