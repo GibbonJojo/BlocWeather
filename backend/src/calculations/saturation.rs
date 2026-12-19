@@ -1,10 +1,11 @@
 /// Cumulative rock saturation model.
 ///
-/// Produces two values per hour:
+/// Produces three values per hour:
 /// - `min_saturation`: fast-drying scenario (sunny, exposed rock) — lower bound
+/// - `mean_saturation`: mean rock temperature and mean exposed/sheltered wind effect
 /// - `max_saturation`: slow-drying scenario (shaded, north-facing rock) — upper bound
 ///
-/// Both values are in [0.0, 1.0] where 0 = completely dry, 1 = fully saturated.
+/// All values are in [0.0, 1.0] where 0 = completely dry, 1 = fully saturated.
 
 const BASE_RATE: f32 = 3.5;
 const CAP: f32 = 5.0;
@@ -20,7 +21,7 @@ fn dewpoint_fallback(temp_c: f32, humidity_percent: i32) -> f32 {
 
 /// Calculate one hour's saturation step given the previous saturation state.
 ///
-/// Returns `(min_saturation, max_saturation)`.
+/// Returns `(min_saturation, mean_saturation, max_saturation)`.
 ///
 /// # Arguments
 /// - `precipitation_mm`: hourly precipitation in mm
@@ -31,6 +32,7 @@ fn dewpoint_fallback(temp_c: f32, humidity_percent: i32) -> f32 {
 /// - `rock_temp_min`: shaded rock temperature (used for slow-drying scenario)
 /// - `rock_temp_max`: sunny rock temperature (used for fast-drying scenario)
 /// - `prev_min_saturation`: previous hour's min_saturation
+/// - `prev_mean_saturation`: previous hour's mean_saturation
 /// - `prev_max_saturation`: previous hour's max_saturation
 pub fn calculate_saturation_step(
     precipitation_mm: f32,
@@ -41,13 +43,15 @@ pub fn calculate_saturation_step(
     rock_temp_min: f32,
     rock_temp_max: f32,
     prev_min_saturation: f32,
+    prev_mean_saturation: f32,
     prev_max_saturation: f32,
-) -> (f32, f32) {
+) -> (f32, f32, f32) {
     // Heavy rain: pure accumulation, no drying
     if precipitation_mm > 0.7 {
         let new_min = (prev_min_saturation + precipitation_mm / CAP).min(1.0);
+        let new_mean = (prev_mean_saturation + precipitation_mm / CAP).min(1.0);
         let new_max = (prev_max_saturation + precipitation_mm / CAP).min(1.0);
-        return (new_min, new_max);
+        return (new_min, new_mean, new_max);
     }
 
     // Ignore drizzle
@@ -77,6 +81,23 @@ pub fn calculate_saturation_step(
         - drying_rate_fast * rate_reducing_factor / CAP)
         .clamp(0.0, 1.0);
 
+    // --- mean_saturation: intermediate rock temperature and wind exposure ---
+    let rock_temp_mean = (rock_temp_min + rock_temp_max) / 2.0;
+    let spread_mean = rock_temp_mean - dp;
+    let mean_factor = if spread_mean < 0.0 {
+        0.0
+    } else if spread_mean < 2.0 {
+        BASE_RATE * (spread_mean / 2.0)
+    } else {
+        BASE_RATE
+    };
+    let temp_factor_mean = (rock_temp_mean / 15.0).clamp(0.1, 1.0);
+    let wind_factor_mean = (wind_factor_fast + wind_factor_fast * 0.5) / 2.0;
+    let drying_rate_mean = mean_factor * temp_factor_mean * wind_factor_mean * humidity_factor;
+    let new_mean = (prev_mean_saturation + effective_precip / CAP
+        - drying_rate_mean * rate_reducing_factor / CAP)
+        .clamp(0.0, 1.0);
+
     // --- max_saturation: slow-drying (shaded rock, half wind) ---
     let spread_slow = rock_temp_min - dp;
     let high_factor = if spread_slow < 0.0 {
@@ -93,7 +114,7 @@ pub fn calculate_saturation_step(
         - drying_rate_slow * rate_reducing_factor / CAP)
         .clamp(0.0, 1.0);
 
-    (new_min, new_max)
+    (new_min, new_mean, new_max)
 }
 
 #[cfg(test)]
@@ -102,17 +123,20 @@ mod tests {
 
     #[test]
     fn test_heavy_rain_accumulates() {
-        let (min, max) = calculate_saturation_step(2.0, 15.0, 90, 5.0, 13.0, 20.0, 0.0, 0.0);
+        let (min, mean, max) =
+            calculate_saturation_step(2.0, 15.0, Some(10.0), 90, 5.0, 13.0, 20.0, 0.0, 0.1, 0.2);
         assert!(min > 0.0);
+        assert!(mean > 0.1);
         assert!(max > 0.0);
-        assert_eq!(min, max); // both increase equally under heavy rain
+        assert!(min < mean && mean < max); // all increase equally under heavy rain
     }
 
     #[test]
-    fn test_dry_conditions_decrease_saturation() {
-        // Start at 50% saturation, warm sunny dry day
-        let (min, max) = calculate_saturation_step(0.0, 25.0, 30, 20.0, 20.0, 35.0, 0.5, 0.5);
+    fn test_intermediate_scenario_dries_between_fast_and_slow_scenarios() {
+        let (min, mean, max) =
+            calculate_saturation_step(0.0, 25.0, Some(10.0), 20, 20.0, 20.0, 35.0, 0.5, 0.5, 0.5);
         assert!(min < 0.5);
+        assert!(min < mean && mean < max);
         assert!(max < 0.5);
         assert!(min <= max); // fast-drying always <= slow-drying
     }
@@ -120,24 +144,24 @@ mod tests {
     #[test]
     fn test_min_always_lte_max() {
         // After rain, fast-drying scenario should always be <= slow-drying
-        let (min, max) = calculate_saturation_step(1.5, 10.0, 70, 10.0, 8.0, 15.0, 0.3, 0.6);
+        let (min, mean, max) =
+            calculate_saturation_step(1.5, 10.0, Some(8.0), 70, 10.0, 8.0, 15.0, 0.3, 0.45, 0.6);
         assert!(min <= max);
+        assert!(min <= mean && mean <= max);
     }
 
     #[test]
     fn test_drizzle_ignored() {
-        let (min1, max1) = calculate_saturation_step(0.0, 20.0, 50, 15.0, 18.0, 25.0, 0.3, 0.5);
-        let (min2, max2) = calculate_saturation_step(0.1, 20.0, 50, 15.0, 18.0, 25.0, 0.3, 0.5);
-        assert_eq!(min1, min2);
-        assert_eq!(max1, max2);
+        let dry = calculate_saturation_step(0.0, 20.0, Some(10.0), 50, 15.0, 18.0, 25.0, 0.3, 0.4, 0.5);
+        let drizzle =
+            calculate_saturation_step(0.1, 20.0, Some(10.0), 50, 15.0, 18.0, 25.0, 0.3, 0.4, 0.5);
+        assert_eq!(dry, drizzle);
     }
 
     #[test]
     fn test_condensation_prevents_drying() {
         // Very high humidity, cool air: dewpoint above rock temp → no drying
-        let (min, max) = calculate_saturation_step(0.0, 5.0, 99, 2.0, 3.0, 4.0, 0.8, 0.8);
-        // With condensation (spread < 0), no drying should occur
-        assert!(min >= 0.8 || min == 0.8); // should not decrease much
-        let _ = max;
+        let saturation = calculate_saturation_step(0.0, 5.0, Some(6.0), 99, 2.0, 3.0, 4.0, 0.8, 0.8, 0.8);
+        assert_eq!(saturation, (0.8, 0.8, 0.8));
     }
 }

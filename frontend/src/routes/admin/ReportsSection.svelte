@@ -70,6 +70,7 @@
 			['comment', (r) => r.comment],
 			['reported_at', (r) => r.reported_at],
 			['calc_min_saturation', (r) => r.calc_min_saturation],
+			['calc_mean_saturation', (r) => r.calc_mean_saturation],
 			['calc_max_saturation', (r) => r.calc_max_saturation]
 		];
 		const rows = [
@@ -173,7 +174,7 @@
 								</button>
 							</th>
 							<th class="pb-2 pr-4 font-medium">Comment</th>
-						<th class="pb-2 pr-4 font-medium">Algo min–max sat.</th>
+						<th class="pb-2 pr-4 font-medium">Algo min–mean–max sat.</th>
 							<th class="pb-2 pr-4 font-medium">
 								<button class="hover:text-gray-900 cursor-pointer" on:click={() => toggleSort('match')}>
 									Match{arrow('match')}
@@ -198,7 +199,7 @@
 									{r.comment ?? ''}
 								</td>
 								<td class="py-2 pr-4 text-gray-500 font-mono text-xs">
-									{satPct(r.calc_min_saturation)} – {satPct(r.calc_max_saturation)}
+									{satPct(r.calc_min_saturation)} – {satPct(r.calc_mean_saturation)} – {satPct(r.calc_max_saturation)}
 								</td>
 								<td class="py-2 pr-4 font-medium {m.cls}">{m.text}</td>
 								<td class="py-2 pr-4 text-gray-500">{fmtDate(r.reported_at)}</td>

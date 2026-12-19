@@ -120,6 +120,7 @@
 			['comment', (r) => r.comment],
 			['reported_at', (r) => r.reported_at],
 			['calc_min_saturation', (r) => r.calc_min_saturation],
+			['calc_mean_saturation', (r) => r.calc_mean_saturation],
 			['calc_max_saturation', (r) => r.calc_max_saturation]
 		];
 		const rows = [
@@ -235,7 +236,7 @@
 									<th class="px-3 py-2 font-medium">Observed</th>
 									<th class="px-3 py-2 font-medium">Condition</th>
 									<th class="px-3 py-2 font-medium">Comment</th>
-									<th class="px-3 py-2 font-medium">Model saturation</th>
+									<th class="px-3 py-2 font-medium">Model min–mean–max saturation</th>
 									<th class="px-3 py-2 font-medium">Submitted</th>
 								</tr>
 							</thead>
@@ -249,7 +250,7 @@
 										<td class="px-3 py-2 text-gray-600">
 											{report.calc_min_saturation == null || report.calc_max_saturation == null
 												? '—'
-												: `${(report.calc_min_saturation * 100).toFixed(0)}–${(report.calc_max_saturation * 100).toFixed(0)}%`}
+												: `${(report.calc_min_saturation * 100).toFixed(0)}–${report.calc_mean_saturation == null ? '—' : (report.calc_mean_saturation * 100).toFixed(0)}–${(report.calc_max_saturation * 100).toFixed(0)}%`}
 										</td>
 										<td class="px-3 py-2 text-gray-500">{formatDate(report.reported_at)}</td>
 									</tr>

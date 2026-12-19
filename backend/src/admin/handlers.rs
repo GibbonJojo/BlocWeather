@@ -560,6 +560,7 @@ struct WeatherExportRow {
     rock_surface_temp_min_c: Option<f32>,
     rock_surface_temp_max_c: Option<f32>,
     min_saturation: Option<f32>,
+    mean_saturation: Option<f32>,
     max_saturation: Option<f32>,
     calculated_at: Option<DateTime<Utc>>,
 }
@@ -602,7 +603,7 @@ pub async fn export_spot_weather_handler(
             wd.wind_direction_degrees, wd.solar_radiation_wm2, wd.sunshine_duration_s,
             wd.pressure_hpa, wd.is_forecast, wd.fetched_at,
             cc.rock_surface_temp_min_c, cc.rock_surface_temp_max_c,
-            cc.min_saturation, cc.max_saturation, cc.calculated_at
+            cc.min_saturation, cc.mean_saturation, cc.max_saturation, cc.calculated_at
         FROM weather_data wd
         LEFT JOIN climbing_conditions cc
             ON cc.spot_id = wd.spot_id AND cc.timestamp = wd.timestamp
@@ -619,7 +620,7 @@ pub async fn export_spot_weather_handler(
     })?;
 
     let mut csv = String::from(
-        "timestamp,temperature_c,dewpoint_c,humidity_percent,precipitation_mm,cloud_cover_percent,wind_speed_kmh,wind_direction_degrees,solar_radiation_wm2,sunshine_duration_s,pressure_hpa,is_forecast,fetched_at,rock_surface_temp_min_c,rock_surface_temp_max_c,min_saturation,max_saturation,calculated_at\r\n",
+        "timestamp,temperature_c,dewpoint_c,humidity_percent,precipitation_mm,cloud_cover_percent,wind_speed_kmh,wind_direction_degrees,solar_radiation_wm2,sunshine_duration_s,pressure_hpa,is_forecast,fetched_at,rock_surface_temp_min_c,rock_surface_temp_max_c,min_saturation,mean_saturation,max_saturation,calculated_at\r\n",
     );
     for row in rows {
         csv.push_str(&csv_row([
@@ -639,6 +640,7 @@ pub async fn export_spot_weather_handler(
             optional_csv(row.rock_surface_temp_min_c),
             optional_csv(row.rock_surface_temp_max_c),
             optional_csv(row.min_saturation),
+            optional_csv(row.mean_saturation),
             optional_csv(row.max_saturation),
             row.calculated_at.map(|value| value.to_rfc3339()).unwrap_or_default(),
         ]));
@@ -907,6 +909,7 @@ pub struct AdminReport {
     pub comment: Option<String>,
     pub reported_at: DateTime<Utc>,
     pub calc_min_saturation: Option<f32>,
+    pub calc_mean_saturation: Option<f32>,
     pub calc_max_saturation: Option<f32>,
 }
 
@@ -920,6 +923,7 @@ pub async fn list_reports_handler(
             s.name AS spot_name,
             cr.observed_at, cr.status, cr.comment, cr.reported_at,
             cc.min_saturation AS calc_min_saturation,
+            cc.mean_saturation AS calc_mean_saturation,
             cc.max_saturation AS calc_max_saturation
         FROM condition_reports cr
         JOIN spots s ON cr.spot_id = s.id

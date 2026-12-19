@@ -12,10 +12,11 @@
 	export let compact = false;
 
 	// ── Toggle state ──────────────────────────────────────────────────────────
-	type Toggle = 'temperature' | 'humidity' | 'precipitation' | 'saturation' | 'rockTemp' | 'sunshine' | 'wind';
+	type Toggle = 'temperature' | 'dewpoint' | 'humidity' | 'precipitation' | 'saturation' | 'rockTemp' | 'sunshine' | 'wind';
 
 	let active: Record<string, boolean> = {
 		temperature:   initialActive?.temperature   ?? true,
+		dewpoint:      initialActive?.dewpoint      ?? false,
 		humidity:      initialActive?.humidity      ?? true,
 		precipitation: initialActive?.precipitation ?? true,
 		saturation:    initialActive?.saturation    ?? true,
@@ -27,6 +28,7 @@
 	// Colors used for both toggle chips and chart series
 	const COLORS: Record<string, string> = {
 		temperature:   'rgb(239, 68, 68)',
+		dewpoint:      'rgb(14, 165, 233)',
 		humidity:      'rgb(59, 130, 246)',
 		precipitation: 'rgb(96, 165, 250)',
 		saturation:    'rgb(99, 102, 241)',
@@ -41,6 +43,7 @@
 		precipitation: 'Rain',
 		saturation:    rockWetness,
 		rockTemp:      'Rock Temp',
+		dewpoint:      'Dew Point',
 		sunshine:      'Sunshine',
 		wind:          'Wind',
 	};
@@ -53,9 +56,11 @@
 		humidity:      3,
 		satMin:        4,  // internal: bottom of saturation band
 		satMax:        5,  // top of saturation band, fill toward -1
-		precipitation: 6,
-		sunshine:      7,
-		wind:          8,
+		satMean:       6,
+		precipitation: 7,
+		sunshine:      8,
+		wind:          9,
+		dewpoint:      10,
 	};
 
 	// ── Chart refs ────────────────────────────────────────────────────────────
@@ -75,6 +80,9 @@
 			case 'temperature':
 				ds[IDX.temperature].hidden = !active.temperature;
 				break;
+			case 'dewpoint':
+				ds[IDX.dewpoint].hidden = !active.dewpoint;
+				break;
 			case 'rockTemp':
 				ds[IDX.rockTempMin].hidden = !active.rockTemp;
 				ds[IDX.rockTempMax].hidden = !active.rockTemp;
@@ -85,6 +93,7 @@
 			case 'saturation':
 				ds[IDX.satMin].hidden = !active.saturation;
 				ds[IDX.satMax].hidden = !active.saturation;
+				ds[IDX.satMean].hidden = !active.saturation;
 				break;
 			case 'precipitation':
 				ds[IDX.precipitation].hidden = !active.precipitation;
@@ -112,6 +121,7 @@
 		// Data series
 		const timestamps  = weather.map(w => w.timestamp);
 		const temps       = weather.map(w => w.temperature_c);
+		const dewpoints   = weather.map(w => w.dewpoint_c);
 		const humidity    = weather.map(w => w.humidity_percent);
 		const precip      = weather.map(w => w.precipitation_mm);
 		// Sunshine: seconds per hour → % of full sun (3600s = 100%)
@@ -128,6 +138,10 @@
 		const satMax      = weather.map(w => {
 			const c = condMap.get(w.timestamp);
 			return c != null ? c.max_saturation * 100 : null;
+		});
+		const satMean     = weather.map(w => {
+			const c = condMap.get(w.timestamp);
+			return c?.mean_saturation != null ? c.mean_saturation * 100 : null;
 		});
 		const wetnessColors = weather.map(w => {
 			const condition = condMap.get(w.timestamp);
@@ -322,7 +336,20 @@
 						pointRadius: 0,
 						fill: '-1',
 					},
-					// 6 ─ Precipitation bars
+					// 6 ─ Intermediate exposure saturation
+					{
+						type: 'line',
+						label: 'Mean Rock Wetness',
+						data: satMean,
+						borderColor: 'rgb(190, 24, 93)',
+						backgroundColor: 'transparent',
+						yAxisID: 'yPercent',
+						tension: 0.3,
+						pointRadius: 0,
+						borderWidth: 2,
+						borderDash: [5, 3],
+					},
+					// 7 ─ Precipitation bars
 					{
 						type: 'bar',
 						label: 'Rain (mm)',
@@ -333,7 +360,7 @@
 						barPercentage: 1.0,
 						categoryPercentage: 1.0,
 					},
-					// 7 ─ Sunshine (normalised to 0–100%)
+					// 8 ─ Sunshine (normalised to 0–100%)
 					{
 						type: 'line',
 						label: 'Sunshine (%)',
@@ -346,7 +373,7 @@
 						hidden: true,
 						fill: 'origin',
 					},
-					// 8 ─ Wind speed
+					// 9 ─ Wind speed
 					{
 						type: 'line',
 						label: 'Wind (km/h)',
@@ -359,6 +386,20 @@
 						hidden: true,
 						borderDash: [4, 4],
 					},
+					// 10 ─ Dew point
+					{
+						type: 'line',
+						label: 'Dew Point (°C)',
+						data: dewpoints,
+						borderColor: COLORS.dewpoint,
+						backgroundColor: 'transparent',
+						yAxisID: 'yTemp',
+						tension: 0.3,
+						pointRadius: 0,
+						borderWidth: 2,
+						hidden: true,
+						borderDash: [2, 3],
+					},
 				],
 			},
 			options: {
@@ -368,6 +409,7 @@
 				plugins: {
 					legend: { display: false },
 					tooltip: {
+						filter: (item: any) => !item.dataset.label.startsWith('_'),
 						callbacks: {
 							title: (items: any[]) => {
 								const i = items[0].dataIndex;
@@ -376,14 +418,16 @@
 									+ ' · ' + d.toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' });
 							},
 							label: (ctx: any) => {
-								if (ctx.dataset.label.startsWith('_')) return null;
 								const v = ctx.parsed.y;
-								if (v === null || v === undefined) return null;
+								if (v === null || v === undefined) return;
 								const i = ctx.dataIndex;
 								const ds = ctx.chart.data.datasets;
 								if (ctx.dataset.label === `${rockWetness} (%)`) {
 									const minV = ds[IDX.satMin].data[i];
 									if (minV != null) return ` Rock wetness: ${(+minV).toFixed(0)}% – ${v.toFixed(0)}%`;
+								}
+								if (ctx.dataset.label === 'Mean Rock Wetness') {
+									return ` Mean Rock Wetness: ${v.toFixed(0)}%`;
 								}
 								if (ctx.dataset.label === 'Rock Temp (°C)') {
 									const minV = ds[IDX.rockTempMin].data[i];
@@ -525,7 +569,7 @@
 {#if showRockWetnessInfo}
 	<div class="mb-3 p-3 bg-indigo-50 border border-indigo-100 rounded-lg text-xs text-gray-600 space-y-1.5">
 		<p><strong class="text-gray-800">Rock wetness</strong> estimates how wet the rock surface is likely to be, based on recent precipitation, humidity, wind, sunshine, and modelled rock surface temperature.</p>
-		<p><strong class="text-gray-700">0%</strong> = likely dry &nbsp;·&nbsp; <strong class="text-gray-700">100%</strong> = fully saturated. The shaded band shows the range between a best-case (sun-exposed) and worst-case (shaded, north-facing) scenario.</p>
+		<p><strong class="text-gray-700">0%</strong> = likely dry &nbsp;·&nbsp; <strong class="text-gray-700">100%</strong> = fully saturated. The shaded band shows the range between a best-case (sun-exposed) and worst-case (shaded, north-facing) scenario; the dashed line is a separate estimate using the mean rock temperature and wind exposure.</p>
 		<p class="text-gray-400">This is a model estimation — always assess conditions in person before climbing.</p>
 	</div>
 {/if}

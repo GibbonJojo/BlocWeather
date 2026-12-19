@@ -211,6 +211,7 @@ async fn process_spot_weather(
 ) -> Result<(), anyhow::Error> {
     // Saturation state carried forward across hours
     let mut prev_min_sat = 0.0_f32;
+    let mut prev_mean_sat = 0.0_f32;
     let mut prev_max_sat = 0.0_f32;
 
     for data_point in &weather.data_points {
@@ -221,7 +222,7 @@ async fn process_spot_weather(
             data_point.solar_radiation_wm2.unwrap_or(0.0) as f64,
         );
 
-        let (min_sat, max_sat) = calculate_saturation_step(
+        let (min_sat, mean_sat, max_sat) = calculate_saturation_step(
             data_point.precipitation_mm,
             data_point.temperature_c,
             data_point.dewpoint_c,
@@ -230,6 +231,7 @@ async fn process_spot_weather(
             rock_temp_min as f32,
             rock_temp_max as f32,
             prev_min_sat,
+            prev_mean_sat,
             prev_max_sat,
         );
 
@@ -240,11 +242,13 @@ async fn process_spot_weather(
             rock_temp_min as f32,
             rock_temp_max as f32,
             min_sat,
+            mean_sat,
             max_sat,
         )
         .await?;
 
         prev_min_sat = min_sat;
+        prev_mean_sat = mean_sat;
         prev_max_sat = max_sat;
     }
 
@@ -309,20 +313,22 @@ async fn store_climbing_conditions(
     rock_temp_min: f32,
     rock_temp_max: f32,
     min_saturation: f32,
+    mean_saturation: f32,
     max_saturation: f32,
 ) -> Result<(), sqlx::Error> {
     sqlx::query(
         r#"
         INSERT INTO climbing_conditions (
             spot_id, timestamp, rock_surface_temp_min_c, rock_surface_temp_max_c,
-            min_saturation, max_saturation, calculated_at
+            min_saturation, mean_saturation, max_saturation, calculated_at
         )
-        VALUES ($1, $2, $3, $4, $5, $6, NOW())
+        VALUES ($1, $2, $3, $4, $5, $6, $7, NOW())
         ON CONFLICT (spot_id, timestamp)
         DO UPDATE SET
             rock_surface_temp_min_c = EXCLUDED.rock_surface_temp_min_c,
             rock_surface_temp_max_c = EXCLUDED.rock_surface_temp_max_c,
             min_saturation = EXCLUDED.min_saturation,
+            mean_saturation = EXCLUDED.mean_saturation,
             max_saturation = EXCLUDED.max_saturation,
             calculated_at = NOW()
         "#
@@ -332,6 +338,7 @@ async fn store_climbing_conditions(
     .bind(rock_temp_min)
     .bind(rock_temp_max)
     .bind(min_saturation)
+    .bind(mean_saturation)
     .bind(max_saturation)
     .execute(db)
     .await?;

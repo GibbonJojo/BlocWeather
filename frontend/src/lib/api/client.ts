@@ -73,6 +73,7 @@ export interface MapSpot {
 	latitude: number;
 	longitude: number;
 	saturation?: number; // max_saturation 0–1
+	mean_saturation?: number | null;
 	classification?: WetnessClass;
 	country_slug: string;
 	country_name: string;
@@ -87,6 +88,7 @@ export interface SpotClassification {
 	timestamp: string;
 	classification: WetnessClass | null;
 	min_saturation: number | null;
+	mean_saturation: number | null;
 	max_saturation: number | null;
 }
 
@@ -109,6 +111,7 @@ export interface ClimbingCondition {
 	rock_surface_temp_min_c: number;
 	rock_surface_temp_max_c: number;
 	min_saturation: number; // 0–1, fast-drying (sunny) lower bound
+	mean_saturation: number | null; // intermediate rock temperature and wind exposure
 	max_saturation: number; // 0–1, slow-drying (shaded) upper bound
 }
 
@@ -176,6 +179,7 @@ export interface AdminReport {
 	comment?: string | null;
 	reported_at: string;
 	calc_min_saturation?: number | null;
+	calc_mean_saturation?: number | null;
 	calc_max_saturation?: number | null;
 }
 

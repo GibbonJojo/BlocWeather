@@ -481,6 +481,7 @@ struct ClimbingCondition {
     rock_surface_temp_min_c: f32,
     rock_surface_temp_max_c: f32,
     min_saturation: f32,
+    mean_saturation: Option<f32>,
     max_saturation: f32,
 }
 
@@ -497,7 +498,7 @@ async fn get_spot_conditions_handler(
         r#"
         SELECT
             timestamp, rock_surface_temp_min_c, rock_surface_temp_max_c,
-            min_saturation, max_saturation
+            min_saturation, mean_saturation, max_saturation
         FROM climbing_conditions
         WHERE spot_id = $1
           AND timestamp >= $2
@@ -558,6 +559,7 @@ struct MapSpot {
     latitude: f64,
     longitude: f64,
     saturation: Option<f32>,
+    mean_saturation: Option<f32>,
     classification: Option<String>,
     country_slug: String,
     country_name: String,
@@ -578,6 +580,7 @@ async fn get_map_spots_handler(
         latitude: f64,
         longitude: f64,
         min_saturation: Option<f32>,
+        mean_saturation: Option<f32>,
         max_saturation: Option<f32>,
         country_slug: String,
         country_name: String,
@@ -597,6 +600,7 @@ async fn get_map_spots_handler(
             s.latitude,
             s.longitude,
             cc.min_saturation,
+            cc.mean_saturation,
             cc.max_saturation,
             c.slug as country_slug,
             c.name as country_name,
@@ -608,7 +612,7 @@ async fn get_map_spots_handler(
         LEFT JOIN countries c ON c.id = s.country_id
         LEFT JOIN subregions sr ON sr.id = s.subregion_id
         LEFT JOIN LATERAL (
-            SELECT min_saturation, max_saturation
+            SELECT min_saturation, mean_saturation, max_saturation
             FROM climbing_conditions
             WHERE spot_id = s.id
               AND timestamp >= $5 - INTERVAL '1 hour'
@@ -645,6 +649,7 @@ async fn get_map_spots_handler(
                 latitude: row.latitude,
                 longitude: row.longitude,
                 saturation: row.max_saturation,
+                mean_saturation: row.mean_saturation,
                 classification,
                 country_slug: row.country_slug,
                 country_name: row.country_name,
@@ -672,6 +677,7 @@ struct SpotClassification {
     timestamp: DateTime<Utc>,
     classification: Option<String>,
     min_saturation: Option<f32>,
+    mean_saturation: Option<f32>,
     max_saturation: Option<f32>,
 }
 
@@ -683,11 +689,15 @@ async fn get_spot_classification_handler(
     let ts = q.timestamp.unwrap_or_else(Utc::now);
 
     #[derive(sqlx::FromRow)]
-    struct Row { min_saturation: f32, max_saturation: f32 }
+    struct Row {
+        min_saturation: f32,
+        mean_saturation: Option<f32>,
+        max_saturation: f32,
+    }
 
     let row = sqlx::query_as::<_, Row>(
         r#"
-        SELECT min_saturation, max_saturation
+        SELECT min_saturation, mean_saturation, max_saturation
         FROM climbing_conditions
         WHERE spot_id = $1
           AND timestamp >= $2 - INTERVAL '1 hour'
@@ -705,16 +715,24 @@ async fn get_spot_classification_handler(
         (StatusCode::INTERNAL_SERVER_ERROR, "Database error".to_string())
     })?;
 
-    let (classification, min_saturation, max_saturation) = match row {
+    let (classification, min_saturation, mean_saturation, max_saturation) = match row {
         Some(r) => (
             Some(wetness_class(r.min_saturation, r.max_saturation).to_string()),
             Some(r.min_saturation),
+            r.mean_saturation,
             Some(r.max_saturation),
         ),
-        None => (None, None, None),
+        None => (None, None, None, None),
     };
 
-    Ok(Json(SpotClassification { spot_id, timestamp: ts, classification, min_saturation, max_saturation }))
+    Ok(Json(SpotClassification {
+        spot_id,
+        timestamp: ts,
+        classification,
+        min_saturation,
+        mean_saturation,
+        max_saturation,
+    }))
 }
 
 async fn get_spot_classification_by_slug_handler(
@@ -754,11 +772,15 @@ async fn get_spot_classification_by_slug_handler(
     };
 
     #[derive(sqlx::FromRow)]
-    struct Row { min_saturation: f32, max_saturation: f32 }
+    struct Row {
+        min_saturation: f32,
+        mean_saturation: Option<f32>,
+        max_saturation: f32,
+    }
 
     let row = sqlx::query_as::<_, Row>(
         r#"
-        SELECT min_saturation, max_saturation
+        SELECT min_saturation, mean_saturation, max_saturation
         FROM climbing_conditions
         WHERE spot_id = $1
           AND timestamp >= $2 - INTERVAL '1 hour'
@@ -776,16 +798,24 @@ async fn get_spot_classification_by_slug_handler(
         (StatusCode::INTERNAL_SERVER_ERROR, "Database error".to_string())
     })?;
 
-    let (classification, min_saturation, max_saturation) = match row {
+    let (classification, min_saturation, mean_saturation, max_saturation) = match row {
         Some(r) => (
             Some(wetness_class(r.min_saturation, r.max_saturation).to_string()),
             Some(r.min_saturation),
+            r.mean_saturation,
             Some(r.max_saturation),
         ),
-        None => (None, None, None),
+        None => (None, None, None, None),
     };
 
-    Ok(Json(SpotClassification { spot_id, timestamp: ts, classification, min_saturation, max_saturation }))
+    Ok(Json(SpotClassification {
+        spot_id,
+        timestamp: ts,
+        classification,
+        min_saturation,
+        mean_saturation,
+        max_saturation,
+    }))
 }
 
 

@@ -71,12 +71,16 @@ def rock_surface_temp(air_temp: float, solar_wm2: float):
     max_temp   = air_temp + solar_gain
     return min_temp, max_temp
 
-def saturation_step(precip, temp, dewpoint, humidity, wind, rock_min, rock_max, prev_min, prev_max):
+def saturation_step(precip, temp, dewpoint, humidity, wind, rock_min, rock_max, prev_min, prev_mean, prev_max):
     BASE_RATE = 3.5
     CAP       = 5.0
 
     if precip > 0.7:
-        return min(prev_min + precip / CAP, 1.0), min(prev_max + precip / CAP, 1.0)
+        return (
+            min(prev_min + precip / CAP, 1.0),
+            min(prev_mean + precip / CAP, 1.0),
+            min(prev_max + precip / CAP, 1.0),
+        )
 
     eff = 0.0 if precip < 0.15 else precip
     x = eff / 0.7
@@ -92,6 +96,17 @@ def saturation_step(precip, temp, dewpoint, humidity, wind, rock_min, rock_max, 
     dr_fast = low * max(0.1, min(1.0, rock_max / 15.0)) * max(0.1, min(1.0, wind / 40.0)) * hum_factor
     new_min  = max(0.0, min(1.0, prev_min + eff / CAP - dr_fast * rate_reducing / CAP))
 
+    # Intermediate exposure: mean rock temperature and mean exposed/sheltered wind effect
+    rock_mean = (rock_min + rock_max) / 2.0
+    spread_mean = rock_mean - dewpoint
+    if   spread_mean < 0.0: mean_factor = 0.0
+    elif spread_mean < 2.0: mean_factor = BASE_RATE * spread_mean / 2.0
+    else:                   mean_factor = BASE_RATE
+    wind_base = max(0.1, min(1.0, wind / 40.0))
+    wind_mean = (wind_base + wind_base * 0.5) / 2.0
+    dr_mean = mean_factor * max(0.1, min(1.0, rock_mean / 15.0)) * wind_mean * hum_factor
+    new_mean = max(0.0, min(1.0, prev_mean + eff / CAP - dr_mean * rate_reducing / CAP))
+
     # Slow-drying: shaded rock, half wind
     spread_slow = rock_min - dewpoint
     if   spread_slow < 0.0: high = 0.0
@@ -100,7 +115,7 @@ def saturation_step(precip, temp, dewpoint, humidity, wind, rock_min, rock_max, 
     dr_slow = high * max(0.1, min(1.0, rock_min / 15.0)) * (max(0.1, min(1.0, wind / 40.0)) * 0.5) * hum_factor
     new_max  = max(0.0, min(1.0, prev_max + eff / CAP - dr_slow * rate_reducing / CAP))
 
-    return new_min, new_max
+    return new_min, new_mean, new_max
 
 # ---------------------------------------------------------------------------
 # Chart generation
@@ -129,15 +144,15 @@ def make_chart(obs: dict, loc: dict) -> str:
         rock_mins.append(rm); rock_maxs.append(rx)
 
     # Cumulative saturation — initialised at 100 %
-    sat_min = []; sat_max = []
-    prev_min = prev_max = 1.0
+    sat_min = []; sat_mean = []; sat_max = []
+    prev_min = prev_mean = prev_max = 1.0
     for i in range(len(times)):
-        nm, nx = saturation_step(
+        nm, nmean, nx = saturation_step(
             precip[i], temps[i], dewpoint[i], humidity[i], wind[i],
-            rock_mins[i], rock_maxs[i], prev_min, prev_max
+            rock_mins[i], rock_maxs[i], prev_min, prev_mean, prev_max
         )
-        sat_min.append(nm * 100); sat_max.append(nx * 100)
-        prev_min, prev_max = nm, nx
+        sat_min.append(nm * 100); sat_mean.append(nmean * 100); sat_max.append(nx * 100)
+        prev_min, prev_mean, prev_max = nm, nmean, nx
 
     obs_dt = datetime(obs_date.year, obs_date.month, obs_date.day, 12)
     d_label, d_color = DRYNESS_LABELS.get(obs.get('dryness', -1), ('Unknown', '#9ca3af'))
@@ -164,6 +179,7 @@ def make_chart(obs: dict, loc: dict) -> str:
     # Panel 1 — Rock Wetness
     AX_WET.fill_between(times, sat_min, sat_max, alpha=0.25, color='#6366f1')
     AX_WET.plot(times, sat_min, color='#6366f1', linewidth=1.8, label='Min wetness (exposed)')
+    AX_WET.plot(times, sat_mean, color='#4338ca', linewidth=1.8, linestyle='--', label='Mean exposure wetness')
     AX_WET.plot(times, sat_max, color='#6366f1', linewidth=1.8, linestyle='--', alpha=0.6, label='Max wetness (shaded)')
     AX_WET.axvline(obs_dt, color=d_color, linewidth=2.5, zorder=5, label=f'Visit: {d_label}')
     AX_WET.set_ylabel('Rock Wetness (%)', fontsize=9)
